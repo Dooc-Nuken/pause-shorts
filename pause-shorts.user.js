@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.9.0
+// @version      0.10.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -352,7 +352,39 @@
     return sameDay ? hm : tomorrow ? `demain ${hm}` : `${d.toLocaleDateString('fr-FR')} ${hm}`;
   }
 
-  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock };
+  /**
+   * Règles CSS qui cachent les points d'entrée vers les vidéos courtes.
+   * Ciblage par href, attribut ou balise : les classes d'Instagram changent sans cesse.
+   */
+  const HIDE_CSS = {
+    youtube: [
+      'ytd-guide-entry-renderer:has(a[title="Shorts"])',
+      'ytd-guide-entry-renderer:has(a[href^="/shorts"])',
+      'ytd-mini-guide-entry-renderer[aria-label="Shorts"]',
+      'ytd-rich-shelf-renderer[is-shorts]',
+      'ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts])',
+      'ytd-reel-shelf-renderer',
+      'grid-shelf-view-model:has(a[href^="/shorts/"])',
+      'ytd-video-renderer:has(a[href^="/shorts/"])',
+      'ytd-rich-item-renderer:has(a[href^="/shorts/"])',
+      'yt-tab-shape[tab-title="Shorts"]',
+      'ytm-reel-shelf-renderer',
+      'ytm-pivot-bar-item-renderer:has(.pivot-shorts)',
+    ],
+    instagram: [
+      'a[href="/reels/"]',
+      'div:has(> a[href="/reels/"])',
+    ],
+  };
+
+  function hideCss(host) {
+    let list = [];
+    if (/(^|\.)youtube\.com$/.test(host)) list = HIDE_CSS.youtube;
+    else if (/(^|\.)instagram\.com$/.test(host)) list = HIDE_CSS.instagram;
+    return list.length ? `${list.join(',\n')} { display: none !important; }` : '';
+  }
+
+  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -760,6 +792,7 @@
   /** Appelé après chaque changement de réglage. Les fonctions suivantes s'y branchent. */
   function applySettings() {
     applyGray();
+    applyHide();
   }
 
   /* ---------- Point d'arrêt ---------- */
@@ -1280,6 +1313,22 @@
   on('videoEnd', () => {
     if (armedAt && !layerOpen()) showBreak();
   });
+
+  /* ---------- Masquer les points d'entrée ---------- */
+
+  let hideStyle = null;
+
+  function applyHide() {
+    const css = settings().hideEntrances ? hideCss(location.hostname) : '';
+    if (!hideStyle) {
+      if (!css) return;
+      hideStyle = document.createElement('style');
+      (document.head || document.documentElement).appendChild(hideStyle);
+    }
+    if (hideStyle.textContent !== css) hideStyle.textContent = css;
+  }
+
+  applyHide();
 
   /* ---------- Boucle principale ---------- */
 
