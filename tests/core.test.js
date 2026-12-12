@@ -47,3 +47,29 @@ test('sanitizeSettings : bornes, types, valeurs vides', () => {
   assert.equal(C.sanitizeSettings({ goalMessage: '  ' }).goalMessage, C.DEFAULT_SETTINGS.goalMessage);
   assert.deepEqual(C.sanitizeSettings(null), C.DEFAULT_SETTINGS);
 });
+
+test('shiftDay traverse les mois', () => {
+  assert.equal(C.shiftDay('2026-12-31', 1), '2027-01-01');
+  assert.equal(C.shiftDay('2026-03-01', -1), '2026-02-28');
+});
+
+test('stats : moyennes hors aujourd\'hui, jours vides = 0, séries', () => {
+  const days = {
+    '2026-12-08': { sec: 600 },
+    // 09 absent : 0 s
+    '2026-12-10': { sec: 3600, byPlatform: { tiktok: 3600 } },
+    '2026-12-11': { sec: 300, byPlatform: { youtube: 300 } },
+    '2026-12-12': { sec: 9999, byPlatform: { youtube: 9999 } },
+  };
+  const st = C.stats(days, '2026-12-12', 30);
+  assert.equal(st.today, 9999);
+  assert.equal(st.avg7, (600 + 0 + 3600 + 300) / 4);
+  assert.equal(st.pastDays30, 4);
+  assert.equal(st.underGoal30, 3);
+  assert.equal(st.bestStreak, 2);
+  assert.equal(st.currentStreak, 1);
+  assert.equal(st.byPlatform.youtube, 10299);
+  assert.equal(st.last14.length, 14);
+  assert.equal(st.last14[13].key, '2026-12-12');
+  assert.equal(C.stats({}, '2026-12-12', 30).avg7, null);
+});

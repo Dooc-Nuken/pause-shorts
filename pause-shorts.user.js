@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.2.0
+// @version      0.3.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -146,7 +146,58 @@
     return out;
   }
 
-  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, dayKey, platformOf, formatDuration, emptyDay, addSeconds };
+  /** Décale une clé de jour de n jours. */
+  function shiftDay(key, n) {
+    const [y, m, d] = key.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+  }
+
+  /**
+   * Chiffres du panneau Stats. Les jours sans données après le premier jour enregistré
+   * comptent pour 0 (pas de vidéo ce jour-là). Les moyennes excluent aujourd'hui, pas fini.
+   */
+  function stats(days, todayKey, goalMin) {
+    const goal = goalMin * 60;
+    const keys = Object.keys(days).filter((k) => k <= todayKey).sort();
+    const first = keys[0] || todayKey;
+    const sec = (k) => (days[k] && days[k].sec) || 0;
+    const past = [];
+    for (let k = first; k < todayKey; k = shiftDay(k, 1)) past.push(k);
+
+    const avg = (n) => {
+      const win = past.slice(-n);
+      return win.length ? win.reduce((a, k) => a + sec(k), 0) / win.length : null;
+    };
+    const byPlatform = {};
+    for (const k of past.slice(-7).concat(todayKey)) {
+      for (const [pf, v] of Object.entries((days[k] && days[k].byPlatform) || {})) {
+        byPlatform[pf] = (byPlatform[pf] || 0) + v;
+      }
+    }
+    let best = 0;
+    let run = 0;
+    for (const k of past) {
+      run = sec(k) <= goal ? run + 1 : 0;
+      best = Math.max(best, run);
+    }
+    const last30 = past.slice(-30);
+    return {
+      today: sec(todayKey),
+      avg7: avg(7),
+      avg30: avg(30),
+      byPlatform,
+      last14: Array.from({ length: 14 }, (_, i) => {
+        const k = shiftDay(todayKey, i - 13);
+        return { key: k, sec: sec(k) };
+      }),
+      underGoal30: last30.filter((k) => sec(k) <= goal).length,
+      pastDays30: last30.length,
+      currentStreak: run,
+      bestStreak: best,
+    };
+  }
+
+  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -391,7 +442,55 @@
     return box;
   }
 
-  const TABS = [['settings', 'Réglages', settingsTab]];
+  const PLATFORM_NAMES = { youtube: 'YouTube Shorts', instagram: 'Instagram Reels', tiktok: 'TikTok' };
+
+  function statsTab() {
+    const s = settings();
+    flush();
+    const st = stats(days(), today(), s.dailyGoal);
+    const fmtAvg = (v) => (v === null ? 'pas encore de données' : formatDuration(v) + ' / jour');
+    const box = h('div', {});
+    box.append(
+      h('p', {}, h('strong', {}, formatDuration(st.today)), ` aujourd'hui · objectif ${s.dailyGoal} min`),
+      h('p', {}, `Moyenne 7 jours : ${fmtAvg(st.avg7)}`),
+      h('p', {}, `Moyenne 30 jours : ${fmtAvg(st.avg30)}`)
+    );
+
+    const max = Math.max(s.dailyGoal * 60, ...st.last14.map((d) => d.sec), 1);
+    const goalPct = ((s.dailyGoal * 60) / max) * 100;
+    const bars = h('div', {
+      style: 'position:relative;display:flex;align-items:flex-end;gap:4px;height:110px;margin:14px 0 4px;' +
+        'border-bottom:1px solid rgba(255,255,255,.2)',
+    });
+    bars.append(h('div', {
+      title: 'Objectif',
+      style: `position:absolute;left:0;right:0;bottom:${goalPct}%;border-top:1px dashed rgba(255,255,255,.45)`,
+    }));
+    for (const d of st.last14) {
+      bars.append(h('div', {
+        title: `${d.key} : ${formatDuration(d.sec)}`,
+        style: `flex:1;min-height:2px;height:${(d.sec / max) * 100}%;background:var(--accent);` +
+          `opacity:${d.key === today() ? 1 : 0.6};border-radius:3px 3px 0 0`,
+      }));
+    }
+    box.append(h('h3', {}, '14 derniers jours'), bars,
+      h('p', { class: 'muted' }, "Pointillés : ton objectif. Barre pleine : aujourd'hui."));
+
+    const pf = Object.entries(st.byPlatform).sort((a, b) => b[1] - a[1]);
+    if (pf.length) {
+      box.append(h('h3', {}, 'Par plateforme, 7 jours'),
+        pf.map(([k, v]) => h('p', {}, `${PLATFORM_NAMES[k] || k} : ${formatDuration(v)}`)));
+    }
+    if (st.pastDays30) {
+      box.append(h('h3', {}, 'Jours sous ton objectif'),
+        h('p', {}, `${st.underGoal30} sur les ${st.pastDays30} derniers jours`),
+        st.bestStreak > 1 ? h('p', {}, `Meilleure série : ${st.bestStreak} jours d'affilée`) : null,
+        st.currentStreak > 1 ? h('p', {}, `Série en cours : ${st.currentStreak} jours`) : null);
+    }
+    return box;
+  }
+
+  const TABS = [['stats', 'Stats', statsTab], ['settings', 'Réglages', settingsTab]];
 
   function openPanel(tabId) {
     const id = tabId || TABS[0][0];
