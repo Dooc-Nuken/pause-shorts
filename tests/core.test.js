@@ -34,3 +34,16 @@ test('addSeconds ne modifie pas l\'objet reçu', () => {
   assert.deepEqual(d2['2026-12-12'].byPlatform, { tiktok: 5, youtube: 3 });
   assert.equal(d1['2026-12-12'].sec, 5);
 });
+
+test('sanitizeSettings : bornes, types, valeurs vides', () => {
+  const s = C.sanitizeSettings({ breakEvery: '999', dailyGoal: '', readDelay: 'abc', grayAuto: 1, inconnu: 3 });
+  assert.equal(s.breakEvery, 240);
+  assert.equal(s.dailyGoal, C.DEFAULT_SETTINGS.dailyGoal);
+  assert.equal(s.readDelay, C.DEFAULT_SETTINGS.readDelay);
+  assert.equal(s.grayAuto, true);
+  assert.equal('inconnu' in s, false);
+  assert.deepEqual(C.sanitizeSettings({ alternatives: ' Marcher \n\n Lire ' }).alternatives, ['Marcher', 'Lire']);
+  assert.deepEqual(C.sanitizeSettings({ alternatives: '' }).alternatives, C.DEFAULT_SETTINGS.alternatives);
+  assert.equal(C.sanitizeSettings({ goalMessage: '  ' }).goalMessage, C.DEFAULT_SETTINGS.goalMessage);
+  assert.deepEqual(C.sanitizeSettings(null), C.DEFAULT_SETTINGS);
+});
