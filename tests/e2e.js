@@ -1,0 +1,233 @@
+/*
+ * Test de bout en bout dans un vrai navigateur (Chromium ou Edge), hors `node --test`.
+ * Une fausse page https://www.youtube.com/shorts/... (interceptée, rien ne sort) joue une vidéo
+ * générée par un canvas ; le script y est injecté avec un faux stockage GM_*.
+ *
+ *   PLAYWRIGHT_CORE=<chemin de playwright-core> node tests/e2e.js [dossier-captures]
+ *   Variables : PS_CHANNEL=msedge (défaut) ou PS_EXECUTABLE=<chemin du navigateur>
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
+
+const SRC = fs.readFileSync(path.join(__dirname, '..', 'pause-shorts.user.js'), 'utf8');
+const SHOTS = process.argv[2] || null;
+
+const FAKE = `<!doctype html><html><head><meta charset="utf-8"><title>faux shorts</title></head><body style="margin:0;background:#000">
+<video id="v" muted autoplay playsinline style="width:400px;height:700px;display:block;margin:auto"></video>
+<button id="next" style="position:fixed;right:10px;top:10px">vidéo suivante</button>
+<script>
+  const c = document.createElement('canvas'); c.width = 200; c.height = 350;
+  const g = c.getContext('2d'); let t = 0;
+  setInterval(() => { g.fillStyle = 'hsl(' + (t++ * 7 % 360) + ',70%,50%)'; g.fillRect(0, 0, 200, 350); }, 50);
+  const v = document.getElementById('v'); v.srcObject = c.captureStream(20); v.play();
+  let n = Number(location.pathname.split('test')[1]) || 1;
+  document.getElementById('next').onclick = () => history.pushState({}, '', '/shorts/test' + (++n));
+</script></body></html>`;
+
+function dayKey(date, startHour = 4) {
+  const d = new Date(date.getTime() - startHour * 3600e3);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+const results = [];
+function check(name, ok, detail) {
+  results.push([ok ? 'OK ' : 'KO ', name, ok ? '' : ` → ${JSON.stringify(detail)}`]);
+}
+
+async function newPage(browser, seed) {
+  const ctx = await browser.newContext({ viewport: { width: 1000, height: 780 } });
+  await ctx.route('https://www.youtube.com/shorts/**', (r) => r.fulfill({ contentType: 'text/html', body: FAKE }));
+  await ctx.addInitScript({
+    content: `
+    if (${JSON.stringify(seed || null)} && !sessionStorage.getItem('seeded')) {
+      sessionStorage.setItem('seeded', '1');
+      for (const [k, v] of Object.entries(${JSON.stringify(seed || {})})) localStorage.setItem('gm:' + k, JSON.stringify(v));
+    }
+    window.GM_getValue = (k) => { const v = localStorage.getItem('gm:' + k); return v === null ? undefined : JSON.parse(v); };
+    window.GM_setValue = (k, v) => localStorage.setItem('gm:' + k, JSON.stringify(v));
+    window.GM_registerMenuCommand = () => {};
+    window.addEventListener('DOMContentLoaded', () => {
+      const s = document.createElement('script');
+      s.textContent = ${JSON.stringify(SRC)};
+      document.documentElement.appendChild(s);
+    });`,
+  });
+  const page = await ctx.newPage();
+  page.errors = [];
+  page.on('pageerror', (e) => page.errors.push(e.message));
+  await page.goto('https://www.youtube.com/shorts/test1');
+  return page;
+}
+
+const ui = (page) => page.evaluate(() => {
+  const r = document.querySelector('pause-shorts')?.shadowRoot;
+  if (!r) return null;
+  const card = r.querySelector('.layer:not(.hidden) .card');
+  return {
+    badge: r.querySelector('.badge')?.textContent || '',
+    card: card ? card.innerText : null,
+    paused: document.getElementById('v').paused,
+    filter: getComputedStyle(document.documentElement).filter,
+  };
+});
+
+/** Clic sur un bouton de la carte par son texte (dans le Shadow DOM). */
+async function clickText(page, text) {
+  const loc = page.locator('pause-shorts').locator('button, .chip', { hasText: text }).first();
+  await loc.click();
+}
+
+async function shot(page, name) {
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+}
+
+(async () => {
+  const opts = { headless: true };
+  if (process.env.PS_EXECUTABLE) opts.executablePath = process.env.PS_EXECUTABLE;
+  else opts.channel = process.env.PS_CHANNEL || 'msedge';
+  const browser = await chromium.launch(opts);
+  const today = dayKey(new Date());
+  const recent = Date.now(); // pas de nouvelle ouverture : pas d'écran d'entrée
+
+  // 1. Écran d'entrée à la première vidéo, puis intention dans le badge.
+  {
+    const page = await newPage(browser, { settings: { entryBreath: 1 } });
+    await page.waitForTimeout(2500);
+    let u = await ui(page);
+    check("écran d'entrée affiché", u && /Un instant avant de commencer/.test(u.card || ''), u);
+    check("vidéo en pause sous l'écran d'entrée", u && u.paused, u);
+    await page.waitForTimeout(800);
+    await shot(page, '1-entree');
+    await clickText(page, 'Faire une pause');
+    await clickText(page, '5 min');
+    await clickText(page, 'Continuer');
+    await page.waitForTimeout(1500);
+    u = await ui(page);
+    check('intention visible dans le badge', /pour : Faire une pause/.test(u.badge), u);
+    check('vidéo relancée', !u.paused, u);
+    check('aucune erreur JS (entrée)', page.errors.length === 0, page.errors);
+    await page.context().close();
+  }
+
+  // 2. Point d'arrêt à la vidéo suivante, jamais au milieu.
+  {
+    const page = await newPage(browser, { lastSeen: recent, break: { day: today, nextAt: 1, count: 0 } });
+    await page.waitForTimeout(3000);
+    let u = await ui(page);
+    check("pas d'arrêt au milieu de la vidéo", u.card === null, u);
+    await page.click('#next');
+    await page.waitForTimeout(1500);
+    u = await ui(page);
+    check("point d'arrêt à la vidéo suivante", /Point d'arrêt/.test(u.card || ''), u);
+    check("citation ou question présente", /\?|—/.test(u.card || ''), u);
+    check("vidéo en pause pendant l'arrêt", u.paused, u);
+    await shot(page, '2-point-arret');
+    await clickText(page, 'Continuer');
+    await page.waitForTimeout(800);
+    u = await ui(page);
+    check('Continuer relance la vidéo', u.card === null && !u.paused, u);
+    check('aucune erreur JS (arrêt)', page.errors.length === 0, page.errors);
+    await page.context().close();
+  }
+
+  // 3. Objectif dépassé : message, Continuer grisé le temps de lire.
+  {
+    const page = await newPage(browser, {
+      lastSeen: recent,
+      settings: { dailyGoal: 30, readDelay: 3 },
+      days: { [today]: { sec: 2400, byPlatform: { youtube: 2400 }, videos: 40, opens: 2, continues: 3 } },
+      break: { day: today, nextAt: 1, count: 4 },
+    });
+    await page.waitForTimeout(2000);
+    await page.click('#next');
+    await page.waitForTimeout(1200);
+    const u = await ui(page);
+    check('avertissement objectif', /objectif 30 min/.test(u.card || ''), u);
+    const disabled = await page.locator('pause-shorts').locator('button', { hasText: /^Continuer \(/ }).first().isDisabled();
+    check('Continuer grisé pendant la lecture', disabled, null);
+    check('noir et blanc proposé après 3 « continuer »', /Continuer en noir et blanc/.test(u.card || ''), u);
+    await shot(page, '3-depassement');
+    await clickText(page, 'Continuer en noir et blanc');
+    await page.waitForTimeout(1500);
+    const g = await ui(page);
+    check('filtre gris appliqué', /grayscale\(1\)/.test(g.filter), g);
+    check('aucune erreur JS (dépassement)', page.errors.length === 0, page.errors);
+    await page.context().close();
+  }
+
+  // 4. Blocage : appui long, écran calme, persiste au rechargement.
+  {
+    const page = await newPage(browser, { lastSeen: recent, break: { day: today, nextAt: 1, count: 0 } });
+    await page.waitForTimeout(2000);
+    await page.click('#next');
+    await page.waitForTimeout(1200);
+    await clickText(page, 'Bloquer…');
+    await page.waitForTimeout(300);
+    await page.locator('pause-shorts').locator('label', { hasText: '15 minutes' }).click();
+    const hold = page.locator('pause-shorts').locator('button.hold');
+    await hold.click({ delay: 500 }); // appui court : rien ne doit se passer
+    let u = await ui(page);
+    check('appui court ne bloque pas', /Bloquer les vidéos courtes/.test(u.card || ''), u);
+    await shot(page, '4-choix-blocage');
+    const box = await hold.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(3300);
+    await page.mouse.up();
+    await page.waitForTimeout(500);
+    u = await ui(page);
+    check('appui long 3 s bloque', /Tu as choisi une pause/.test(u.card || ''), u);
+    await page.reload();
+    await page.waitForTimeout(2500);
+    u = await ui(page);
+    check('blocage actif après rechargement', /Tu as choisi une pause/.test(u.card || '') && u.paused, u);
+    await shot(page, '5-bloque');
+    await clickText(page, 'Lever le blocage…');
+    const lift = page.locator('pause-shorts').locator('button', { hasText: /^Lever le blocage \(/ });
+    check('levée du blocage différée', await lift.isDisabled(), null);
+    check('aucune erreur JS (blocage)', page.errors.length === 0, page.errors);
+    await page.context().close();
+  }
+
+  // 5. Panneau : stats et réglages.
+  {
+    const page = await newPage(browser, {
+      lastSeen: recent,
+      days: {
+        [dayKey(new Date(Date.now() - 2 * 86400e3))]: { sec: 900 },
+        [dayKey(new Date(Date.now() - 86400e3))]: { sec: 1200, byPlatform: { tiktok: 1200 } },
+        [today]: { sec: 600, byPlatform: { youtube: 600 }, videos: 12, opens: 1 },
+      },
+    });
+    await page.waitForTimeout(2000);
+    await page.locator('pause-shorts').locator('.badge').click();
+    await page.waitForTimeout(300);
+    let u = await ui(page);
+    check('onglet Stats', /14 derniers jours/i.test(u.card || ''), u);
+    check('stats sans texte parasite', !/null|undefined|\[object/.test(u.card || ''), u);
+    check('série affichée', /Meilleure série : 2 jours/.test(u.card || ''), u);
+    await shot(page, '6-stats');
+    await clickText(page, 'Réglages');
+    await page.waitForTimeout(300);
+    const input = page.locator('pause-shorts').locator('input[type=number]').first();
+    await input.fill('25');
+    await input.press('Tab');
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('gm:settings') || '{}').breakEvery);
+    check('réglage enregistré', saved === 25, saved);
+    await shot(page, '7-reglages');
+    check('aucune erreur JS (panneau)', page.errors.length === 0, page.errors);
+    await page.context().close();
+  }
+
+  await browser.close();
+  for (const r of results) console.log(r.join(''));
+  const ko = results.filter((r) => r[0].startsWith('KO')).length;
+  console.log(`${results.length - ko}/${results.length} vérifications OK`);
+  process.exit(ko ? 1 : 0);
+})().catch((e) => {
+  for (const r of results) console.log(r.join(""));
+  console.error(e);
+  process.exit(2);
+});
