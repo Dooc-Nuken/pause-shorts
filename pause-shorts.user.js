@@ -1,7 +1,25 @@
+  function tick() {
+    mountUI();
+    const platform = platformOf(location.href);
+    const v = platform && document.visibilityState === 'visible' ? activeVideo() : null;
+    if (v) {
+      const now = Date.now();
+      if (now - Math.max(lastPlayAt, store.get('lastSeen', 0)) > SESSION_GAP_MS) startSession(now);
+      lastPlayAt = now;
+      if (pendingPlatform && pendingPlatform !== platform) flush();
+      pendingPlatform = platform;
+      pending += 1;
+      watchVideo(platform, v);
+    }
+    if (++ticks % 5 === 0) flush();
+    emit('tick', platform, Boolean(v));
+    renderBadge(platform);
+  }
+
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.3.0
+// @version      0.4.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -132,7 +150,29 @@
   }
 
   function emptyDay() {
-    return { sec: 0, byPlatform: {} };
+    return { sec: 0, byPlatform: {}, videos: 0, opens: 0, continues: 0, stops: 0 };
+  }
+
+  /** Ajoute n à un compteur du jour (videos, opens, continues, stops). Retourne un nouvel objet days. */
+  function bump(days, key, field, n) {
+    const out = Object.assign({}, days);
+    const day = Object.assign(emptyDay(), out[key]);
+    day[field] = (day[field] || 0) + (n === undefined ? 1 : n);
+    out[key] = day;
+    return out;
+  }
+
+  /** 1 → '1re', 4 → '4e'. */
+  function ordinal(n) {
+    return n === 1 ? '1re' : `${n}e`;
+  }
+
+  const SESSION_GAP_MS = 10 * 60e3; // 10 min sans vidéo courte = la prochaine est une nouvelle ouverture
+
+  /** Fin d'une vidéo qui boucle : le temps repart en arrière alors qu'on était près de la fin. */
+  function isLoop(prevTime, time, duration) {
+    if (!Number.isFinite(duration) || duration <= 0) return false;
+    return time + 1 < prevTime && prevTime >= duration * 0.7;
   }
 
   /** Ajoute des secondes au jour donné. Retourne un nouvel objet days. */
@@ -197,7 +237,7 @@
     };
   }
 
-  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds };
+  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, bump, ordinal, SESSION_GAP_MS, isLoop };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -236,21 +276,85 @@
 
   /* ---------- Suivi du temps ---------- */
 
-  /** Une vidéo joue, à l'écran, dans un onglet visible. */
-  function videoPlaying() {
-    if (document.visibilityState !== 'visible') return false;
+  let pending = 0; // secondes pas encore écrites
+  let pendingPlatform = null;
+  let lastPlayAt = 0; // dernière seconde de vidéo courte vue dans cet onglet
+
+  /* Petits événements internes : les fonctions suivantes s'y abonnent. */
+  const hooks = { session: [], videoEnd: [], tick: [] };
+  function on(name, fn) {
+    hooks[name].push(fn);
+  }
+  function emit(name, ...args) {
+    for (const fn of hooks[name]) {
+      try {
+        fn(...args);
+      } catch (e) {
+        console.error('[Pause Shorts]', e);
+      }
+    }
+  }
+
+  function bumpToday(field, n) {
+    store.set('days', bump(days(), today(), field, n));
+  }
+
+  /** Vidéo qui joue, la plus visible à l'écran. */
+  function activeVideo() {
+    let best = null;
+    let bestArea = 0;
     for (const v of document.querySelectorAll('video')) {
       if (v.paused || v.ended || v.readyState < 2) continue;
       const r = v.getBoundingClientRect();
-      if (r.width > 0 && r.bottom > 0 && r.top < window.innerHeight) return true;
+      const w = Math.min(r.right, window.innerWidth) - Math.max(r.left, 0);
+      const hgt = Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0);
+      const area = Math.max(0, w) * Math.max(0, hgt);
+      if (area > bestArea) {
+        best = v;
+        bestArea = area;
+      }
     }
-    return false;
+    return best;
   }
 
-  let pending = 0; // secondes pas encore écrites
-  let pendingPlatform = null;
+  /* ---------- Sessions et vidéos ---------- */
+
+  function session() {
+    return store.get('session', { start: 0, videos: 0 });
+  }
+
+  function startSession(now) {
+    bumpToday('opens');
+    store.set('session', { start: now, videos: 0 });
+    emit('session');
+  }
+
+  let currentKey = null;
+  let currentEl = null;
+  let lastTime = 0;
+
+  /** Repère le passage à la vidéo suivante (ou une boucle) : c'est une « fin de vidéo ». */
+  function watchVideo(platform, v) {
+    const key = platform === 'tiktok' ? `${location.pathname}|${v.currentSrc}` : location.pathname;
+    if (key !== currentKey) {
+      const hadOne = currentKey !== null;
+      currentKey = key;
+      currentEl = v;
+      lastTime = v.currentTime;
+      bumpToday('videos');
+      const sess = session();
+      sess.videos += 1;
+      store.set('session', sess);
+      if (hadOne) emit('videoEnd', 'next');
+      return;
+    }
+    if (v === currentEl && isLoop(lastTime, v.currentTime, v.duration)) emit('videoEnd', 'loop');
+    currentEl = v;
+    lastTime = v.currentTime;
+  }
 
   function flush() {
+    if (lastPlayAt) store.set('lastSeen', lastPlayAt);
     if (!pending) return;
     store.set('days', addSeconds(days(), today(), pendingPlatform, pending));
     pending = 0;
@@ -372,7 +476,12 @@
   function renderBadge(platform) {
     if (!badge) return;
     badge.classList.toggle('hidden', !platform);
-    if (platform) badge.textContent = `⏱ ${formatDuration(todayData().sec + pending)} aujourd'hui`;
+    if (!platform) return;
+    const d = todayData();
+    const parts = [`⏱ ${formatDuration(d.sec + pending)} aujourd'hui`];
+    if (d.videos) parts.push(`vidéo n° ${d.videos}`);
+    if (d.opens) parts.push(`${ordinal(d.opens)} ouverture`);
+    badge.textContent = parts.join(' · ');
   }
 
   /* ---------- Panneau : onglets ---------- */
