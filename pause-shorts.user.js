@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.8.0
+// @version      0.9.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -553,6 +553,12 @@
     .hold { position: relative; overflow: hidden; width: 100%; padding: 12px; font-weight: 600; touch-action: none; user-select: none; }
     .hold .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--accent); opacity: .35; pointer-events: none; }
     .hold span { position: relative; }
+    .breath { width: 120px; height: 120px; margin: 18px auto; border-radius: 50%; background: var(--accent); opacity: .5; animation: ps-breath 8s ease-in-out infinite; }
+    @keyframes ps-breath { 0%, 100% { transform: scale(.55); } 50% { transform: scale(1); } }
+    .center { text-align: center; }
+    .chip.pickable { cursor: pointer; }
+    .chip.on { border-color: var(--accent); background: #2b3140; }
+    input[type=text] { width: 100%; margin-top: 8px; }
     .hidden { display: none !important; }
   `;
 
@@ -608,6 +614,8 @@
     const parts = [`⏱ ${formatDuration(d.sec + pending)} aujourd'hui`];
     if (d.videos) parts.push(`vidéo n° ${d.videos}`);
     if (d.opens) parts.push(`${ordinal(d.opens)} ouverture`);
+    const sess = session();
+    if (sess.intention) parts.push(`pour : ${sess.intention}`);
     badge.textContent = parts.join(' · ');
   }
 
@@ -1140,6 +1148,126 @@
   panelActions.push(() => (isBlocked()
     ? null
     : h('button', { onclick: () => showBlockChooser() }, 'Bloquer les vidéos courtes…')));
+
+  /* ---------- Écran d'entrée : respiration, intention, budget ---------- */
+
+  const INTENTIONS = ['Faire une pause', 'Je m’ennuie', 'Chercher quelque chose', 'Me changer les idées', 'Rien de précis'];
+  const BUDGETS = [[2, '2 min'], [5, '5 min'], [10, '10 min'], [0, 'Sans limite']];
+
+  function updateSession(patch) {
+    store.set('session', Object.assign(session(), patch));
+  }
+
+  function chipGroup(items, initial, onPick) {
+    const box = h('div', { class: 'chips' });
+    let current = initial;
+    const render = () => {
+      box.replaceChildren(...items.map(([value, label]) => h('span', {
+        class: `chip pickable${value === current ? ' on' : ''}`,
+        onclick: () => {
+          current = value;
+          onPick(value);
+          render();
+        },
+      }, label)));
+    };
+    render();
+    return box;
+  }
+
+  function showEntry() {
+    const s = settings();
+    pauseVideos();
+    let intention = '';
+    let budget = 0;
+    const free = h('input', { type: 'text', placeholder: 'Ou en quelques mots…', maxLength: 80 });
+    const go = h('button', {
+      class: 'hidden',
+      onclick: () => {
+        updateSession({
+          intention: (free.value.trim() || intention).slice(0, 80),
+          budgetMin: budget,
+          budgetFrom: todayData().sec + pending,
+          budgetNoticed: false,
+        });
+        closeLayer();
+        resumeVideos();
+      },
+    }, 'Continuer');
+    const questions = h('div', { class: 'hidden' },
+      h('h3', {}, 'Tu viens pour quoi ?'),
+      chipGroup(INTENTIONS.map((x) => [x, x]), null, (v) => { intention = v; }),
+      free,
+      h('h3', {}, 'Combien de temps ?'),
+      chipGroup(BUDGETS, 0, (v) => { budget = v; }));
+    const breath = h('div', { class: 'center' },
+      h('div', { class: 'breath' }),
+      h('p', {}, 'Inspire quand le cercle grandit, expire quand il se réduit.'));
+    const reveal = () => {
+      breath.classList.add('hidden');
+      questions.classList.remove('hidden');
+      go.classList.remove('hidden');
+    };
+    showLayer(h('div', { class: 'card', style: `--accent:${pick(ACCENTS, today(), todayData().opens)}` },
+      h('h2', {}, 'Un instant avant de commencer'),
+      breath,
+      questions,
+      h('div', { class: 'row' },
+        h('button', {
+          class: 'primary',
+          onclick: () => {
+            bumpToday('stops');
+            showStopped();
+          },
+        }, 'Finalement non'),
+        go)
+    ), false);
+    if (s.entryBreath > 0) setTimeout(reveal, s.entryBreath * 1000);
+    else reveal();
+  }
+
+  on('session', () => {
+    if (settings().entryScreen && !isBlocked()) showEntry();
+  });
+
+  /* Budget de session : à la fin de la vidéo, rappeler son propre choix. */
+  let budgetArmed = false;
+
+  function showBudgetEnd() {
+    budgetArmed = false;
+    const sess = session();
+    updateSession({ budgetNoticed: true });
+    pauseVideos();
+    const extend = (min) => {
+      updateSession({ budgetMin: min, budgetFrom: todayData().sec + pending, budgetNoticed: false });
+      bumpToday('continues');
+      emit('continue');
+      closeLayer();
+      resumeVideos();
+    };
+    showLayer(h('div', { class: 'card', style: '--accent:#e0af68' },
+      h('h2', {}, `Tes ${sess.budgetMin} minutes sont passées`),
+      h('p', {}, sess.intention
+        ? `Ton intention en arrivant : « ${sess.intention} ». C’est le moment que tu avais fixé.`
+        : 'C’est le moment que tu avais fixé en arrivant.'),
+      h('div', { class: 'row' },
+        h('button', { class: 'primary', onclick: () => { bumpToday('stops'); showStopped(); } }, "J'arrête là"),
+        h('button', { onclick: () => extend(5) }, 'Encore 5 min'),
+        h('button', { onclick: () => extend(0) }, 'Continuer sans limite'))
+    ), false);
+  }
+
+  on('tick', (platform, playing) => {
+    if (!platform || !playing || layerOpen()) return;
+    const sess = session();
+    if (sess.budgetMin && !sess.budgetNoticed && todayData().sec + pending - sess.budgetFrom >= sess.budgetMin * 60) {
+      budgetArmed = true;
+    }
+  });
+
+  on('videoEnd', () => {
+    if (budgetArmed && !layerOpen()) showBudgetEnd();
+  });
 
   on('tick', (platform, playing) => {
     if (!platform || !playing || layerOpen()) return;
