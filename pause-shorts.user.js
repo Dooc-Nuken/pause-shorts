@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.1.0
+// @version      0.2.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -29,8 +29,71 @@
    * ===================================================================== */
 
   const DEFAULT_SETTINGS = {
+    breakEvery: 20, // minutes de vidéos courtes entre deux points d'arrêt
+    dailyGoal: 30, // objectif du jour, en minutes, fixé par l'utilisateur
+    readDelay: 8, // secondes avant que « Continuer » s'active sous le message
+    goalMessage:
+      "Tu avais prévu {objectif}. Tu en es à {temps}. Ce n'est pas un échec, c'est une information. " +
+      'Ces vidéos sont choisies une à une pour te garder ici le plus longtemps possible. ' +
+      'La suite t’appartient : tu peux arrêter maintenant, bloquer pour un moment, ou continuer en le choisissant.',
+    grayAfter: 3, // le noir et blanc est proposé à la Xe fois où l'on continue dans la journée
+    grayAuto: false,
+    grayProgressive: false,
+    entryScreen: true,
+    entryBreath: 5, // secondes de respiration à l'entrée
+    hideEntrances: false,
+    quotes: true,
+    alternatives: [
+      "Boire un verre d'eau",
+      'Marcher 5 minutes',
+      "Écrire à quelqu'un que j'aime bien",
+      '10 respirations lentes',
+      'Ranger une seule chose',
+      'Regarder dehors une minute',
+      'Lire quelques pages',
+      "M'étirer",
+    ],
     startHour: 4, // la journée commence à 4 h : 1 h du matin compte pour la veille
   };
+
+  /** Bornes des réglages numériques [min, max]. */
+  const BOUNDS = {
+    breakEvery: [1, 240],
+    dailyGoal: [1, 600],
+    readDelay: [0, 60],
+    grayAfter: [1, 50],
+    entryBreath: [0, 30],
+    startHour: [0, 12],
+  };
+
+  /** Réglages valides à partir de n'importe quoi : valeurs bornées, inconnues ignorées. */
+  function sanitizeSettings(raw) {
+    const out = Object.assign({}, DEFAULT_SETTINGS);
+    if (!raw || typeof raw !== 'object') return out;
+    for (const key of Object.keys(DEFAULT_SETTINGS)) {
+      if (!(key in raw)) continue;
+      const def = DEFAULT_SETTINGS[key];
+      const v = raw[key];
+      if (typeof def === 'number') {
+        const n = Number(v);
+        if (v === '' || v === null || !Number.isFinite(n)) continue;
+        const [lo, hi] = BOUNDS[key];
+        out[key] = Math.min(hi, Math.max(lo, Math.round(n)));
+      } else if (typeof def === 'boolean') {
+        out[key] = Boolean(v);
+      } else if (typeof def === 'string') {
+        const s = String(v).trim().slice(0, 2000);
+        out[key] = s || def;
+      } else if (Array.isArray(def)) {
+        const list = (Array.isArray(v) ? v : String(v).split('\n'))
+          .map((s) => String(s).trim())
+          .filter(Boolean)
+          .slice(0, 50);
+        out[key] = list.length ? list : def.slice();
+      }
+    }
+    return out;
+  }
 
   function pad(n) {
     return String(n).padStart(2, '0');
@@ -83,7 +146,7 @@
     return out;
   }
 
-  const Core = { DEFAULT_SETTINGS, dayKey, platformOf, formatDuration, emptyDay, addSeconds };
+  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, dayKey, platformOf, formatDuration, emptyDay, addSeconds };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -105,7 +168,7 @@
   };
 
   function settings() {
-    return Object.assign({}, DEFAULT_SETTINGS, store.get('settings', {}));
+    return sanitizeSettings(store.get('settings', {}));
   }
 
   function today() {
@@ -144,6 +207,22 @@
 
   /* ---------- Interface (Shadow DOM : le style du site ne la touche pas) ---------- */
 
+  // Pas d'innerHTML : YouTube impose les Trusted Types, tout est construit avec createElement.
+  function h(tag, props, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === 'class') e.className = v;
+      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else if (k in e) e[k] = v;
+      else e.setAttribute(k, v === true ? '' : v);
+    }
+    for (const k of kids.flat()) {
+      if (k !== null && k !== undefined && k !== false) e.append(k.nodeType ? k : String(k));
+    }
+    return e;
+  }
+
   const CSS = `
     :host { all: initial; }
     * { box-sizing: border-box; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
@@ -151,22 +230,92 @@
       position: fixed; left: 12px; bottom: 12px; z-index: 2147483646;
       background: rgba(20, 20, 20, .82); color: #fff; border: 1px solid rgba(255,255,255,.18);
       border-radius: 999px; padding: 6px 12px; font-size: 13px; cursor: pointer;
-      backdrop-filter: blur(4px); user-select: none;
+      backdrop-filter: blur(4px); user-select: none; max-width: calc(100vw - 24px);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .badge:hover { background: rgba(40, 40, 40, .92); }
+    .layer {
+      position: fixed; inset: 0; z-index: 2147483647; display: flex;
+      align-items: center; justify-content: center; background: rgba(0, 0, 0, .6);
+    }
+    .card {
+      --accent: #7aa2f7;
+      width: min(540px, 92vw); max-height: 88vh; overflow: auto; color: #e8e8e8;
+      background: #17191e; border: 1px solid rgba(255,255,255,.12); border-top: 4px solid var(--accent);
+      border-radius: 14px; padding: 20px 22px; font-size: 15px; line-height: 1.45;
+      box-shadow: 0 20px 60px rgba(0,0,0,.5);
+    }
+    h2 { margin: 0 0 12px; font-size: 19px; font-weight: 650; }
+    h3 { margin: 16px 0 6px; font-size: 14px; color: #aab; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+    p { margin: 8px 0; }
+    .muted { color: #9aa0aa; font-size: 13px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+    button {
+      font: inherit; font-size: 14px; border-radius: 9px; padding: 9px 14px; cursor: pointer;
+      border: 1px solid rgba(255,255,255,.2); background: #262a33; color: #e8e8e8;
+    }
+    button:hover:not(:disabled) { background: #313744; }
+    button:disabled { opacity: .45; cursor: default; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #0d0f14; font-weight: 600; }
+    .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .close { background: none; border: none; font-size: 18px; padding: 4px 8px; }
+    .tabs { display: flex; gap: 4px; margin: 4px 0 12px; }
+    .tabs button { padding: 6px 12px; }
+    .tabs button.on { background: #313744; border-color: var(--accent); }
+    label.field { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0; font-size: 14px; }
+    label.field.col { flex-direction: column; align-items: stretch; }
+    input[type=number] { width: 80px; }
+    input, textarea {
+      font: inherit; font-size: 14px; background: #0f1115; color: #e8e8e8;
+      border: 1px solid rgba(255,255,255,.2); border-radius: 7px; padding: 6px 8px;
+    }
+    textarea { min-height: 90px; resize: vertical; }
+    input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
     .hidden { display: none !important; }
   `;
 
   let root = null;
   let badge = null;
+  let layer = null;
+  let layerDismissable = true;
 
   function mountUI() {
     if (root || !document.body) return;
     const host = document.createElement('pause-shorts');
     document.documentElement.appendChild(host);
     root = host.attachShadow({ mode: 'open' });
-    root.innerHTML = `<style>${CSS}</style><div class="badge hidden" title="Pause Shorts"></div>`;
-    badge = root.querySelector('.badge');
+    // Les touches tapées dans nos champs ne doivent pas déclencher les raccourcis du site.
+    for (const type of ['keydown', 'keyup', 'keypress']) {
+      root.addEventListener(type, (e) => {
+        if (e.key === 'Escape' && type === 'keydown' && layerDismissable) closeLayer();
+        e.stopPropagation();
+      });
+    }
+    badge = h('div', { class: 'badge hidden', title: 'Pause Shorts : stats et réglages', onclick: () => openPanel() });
+    layer = h('div', { class: 'layer hidden' });
+    root.append(h('style', {}, CSS), badge, layer);
+  }
+
+  /** Affiche une carte par-dessus la page. dismissable : fermeture par Échap ou clic à côté. */
+  function showLayer(card, dismissable) {
+    mountUI();
+    if (!layer) return;
+    layerDismissable = dismissable !== false;
+    layer.replaceChildren(card);
+    layer.onclick = (e) => {
+      if (e.target === layer && layerDismissable) closeLayer();
+    };
+    layer.classList.remove('hidden');
+  }
+
+  function closeLayer() {
+    if (!layer) return;
+    layer.classList.add('hidden');
+    layer.replaceChildren();
+  }
+
+  function layerOpen() {
+    return layer && !layer.classList.contains('hidden');
   }
 
   function renderBadge(platform) {
@@ -174,6 +323,94 @@
     badge.classList.toggle('hidden', !platform);
     if (platform) badge.textContent = `⏱ ${formatDuration(todayData().sec + pending)} aujourd'hui`;
   }
+
+  /* ---------- Panneau : onglets ---------- */
+
+  const SETTING_FIELDS = [
+    ['h', "Pauses et objectif"],
+    ['breakEvery', 'Proposer une pause toutes les (min)'],
+    ['dailyGoal', 'Mon objectif du jour (min)'],
+    ['readDelay', 'Temps de lecture avant « Continuer » (s)'],
+    ['goalMessage', 'Message quand je dépasse mon objectif ({temps}, {objectif})', 'textarea'],
+    ['quotes', 'Afficher une citation aux pauses'],
+    ['alternatives', 'Mes alternatives, une par ligne', 'textarea'],
+    ['h', 'Noir et blanc'],
+    ['grayAfter', 'Le proposer à la Xe fois où je continue'],
+    ['grayAuto', "L'activer tout seul à ce moment-là"],
+    ['grayProgressive', "Désaturer peu à peu après l'objectif"],
+    ['h', 'Entrée'],
+    ['entryScreen', "Écran d'entrée (respiration, intention)"],
+    ['entryBreath', 'Durée de la respiration (s)'],
+    ['hideEntrances', 'Masquer onglets et étagères Shorts / Reels'],
+    ['h', 'Divers'],
+    ['startHour', 'Ma journée commence à (heure)'],
+  ];
+
+  function settingsTab() {
+    const s = settings();
+    const inputs = {};
+    const save = () => {
+      const raw = {};
+      for (const [key, input] of Object.entries(inputs)) {
+        raw[key] = input.type === 'checkbox' ? input.checked : input.value;
+      }
+      store.set('settings', sanitizeSettings(raw));
+      applySettings();
+    };
+    const box = h('div', {});
+    for (const [key, label, kind] of SETTING_FIELDS) {
+      if (key === 'h') {
+        box.append(h('h3', {}, label));
+        continue;
+      }
+      const def = DEFAULT_SETTINGS[key];
+      let input;
+      if (typeof def === 'boolean') {
+        input = h('input', { type: 'checkbox', checked: s[key] });
+      } else if (typeof def === 'number') {
+        const [min, max] = BOUNDS[key];
+        input = h('input', { type: 'number', min, max, step: 1, value: s[key] });
+      } else {
+        input = h('textarea', { value: Array.isArray(s[key]) ? s[key].join('\n') : s[key] });
+      }
+      input.addEventListener('change', save);
+      inputs[key] = input;
+      box.append(h('label', { class: kind === 'textarea' ? 'field col' : 'field' }, h('span', {}, label), input));
+    }
+    box.append(
+      h('div', { class: 'row' },
+        h('button', {
+          onclick: () => {
+            store.set('settings', {});
+            applySettings();
+            openPanel('settings');
+          },
+        }, 'Valeurs par défaut')),
+      h('p', { class: 'muted' }, "Tout est enregistré dans l'extension, sur cet ordinateur. Rien n'est envoyé.")
+    );
+    return box;
+  }
+
+  const TABS = [['settings', 'Réglages', settingsTab]];
+
+  function openPanel(tabId) {
+    const id = tabId || TABS[0][0];
+    const tab = TABS.find((t) => t[0] === id) || TABS[0];
+    const card = h('div', { class: 'card' },
+      h('div', { class: 'head' },
+        h('h2', {}, 'Pause Shorts'),
+        h('button', { class: 'close', title: 'Fermer', onclick: closeLayer }, '✕')),
+      TABS.length > 1
+        ? h('div', { class: 'tabs' },
+          TABS.map(([tid, label]) => h('button', { class: tid === tab[0] ? 'on' : '', onclick: () => openPanel(tid) }, label)))
+        : null,
+      tab[2]()
+    );
+    showLayer(card, true);
+  }
+
+  /** Appelé après chaque changement de réglage. Les fonctions suivantes s'y branchent. */
+  function applySettings() {}
 
   /* ---------- Boucle principale ---------- */
 
@@ -191,6 +428,7 @@
     renderBadge(platform);
   }
 
+  GM_registerMenuCommand('Stats et réglages', () => openPanel());
   setInterval(tick, 1000);
   document.addEventListener('visibilitychange', flush);
   window.addEventListener('pagehide', flush);
