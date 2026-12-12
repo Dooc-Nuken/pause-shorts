@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.4.1
+// @version      0.5.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -219,7 +219,86 @@
     };
   }
 
-  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, bump, ordinal, SESSION_GAP_MS, isLoop };
+  /* ---------- Points d'arrêt : textes variés, tirés au sort de façon stable ---------- */
+
+  const QUOTES = [
+    ["Ce n'est pas que nous ayons peu de temps, c'est que nous en perdons beaucoup.", 'Sénèque'],
+    ['Pendant qu’on attend de vivre, la vie passe.', 'Sénèque'],
+    ['Personne ne te rendra tes années ; personne ne te rendra à toi-même.', 'Sénèque'],
+    ['Il y a des choses qui dépendent de nous, et d’autres qui n’en dépendent pas.', 'Épictète'],
+    ['Tout le malheur des hommes vient d’une seule chose, qui est de ne savoir pas demeurer en repos dans une chambre.', 'Pascal'],
+    ['Mon expérience, c’est ce à quoi je consens à prêter attention.', 'William James'],
+    ['La façon dont on passe ses journées est, bien sûr, la façon dont on passe sa vie.', 'Annie Dillard'],
+    ['Une richesse d’information crée une pauvreté d’attention.', 'Herbert Simon'],
+    ['L’attention est la forme la plus rare et la plus pure de la générosité.', 'Simone Weil'],
+    ['Il faut cultiver notre jardin.', 'Voltaire'],
+    ['On ne peut pas arrêter les vagues, mais on peut apprendre à surfer.', 'Jon Kabat-Zinn'],
+    ['Celui qui a un pourquoi qui lui tient lieu de but peut vivre avec n’importe quel comment.', 'Nietzsche'],
+    ['Toutes les grandes pensées sont conçues en marchant.', 'Nietzsche'],
+    ['Si vous ne payez pas pour le produit, c’est que vous êtes le produit.', 'Andrew Lewis'],
+    ['Les meilleurs esprits de ma génération réfléchissent à comment faire cliquer les gens sur des publicités.', 'Jeff Hammerbacher'],
+    ['La technologie n’est ni bonne ni mauvaise ; elle n’est pas neutre non plus.', 'Melvin Kranzberg'],
+    ['Le contraire de l’addiction n’est pas la sobriété, c’est le lien avec les autres.', 'Johann Hari'],
+    ['L’ennui naquit un jour de l’uniformité.', 'Antoine Houdar de La Motte'],
+    ['La vie, c’est ce qui arrive pendant qu’on est occupé à faire d’autres projets.', 'John Lennon'],
+    ['Nous sommes ce que nous faisons de manière répétée.', 'Will Durant'],
+    ['Le meilleur moment pour planter un arbre était il y a vingt ans. Le deuxième meilleur moment est maintenant.', 'Proverbe'],
+    ['Hâte-toi de bien vivre, et songe que chaque jour est à lui seul une vie.', 'Sénèque'],
+    ['Le temps que tu as aimé perdre n’est pas du temps perdu. Est-ce que tu aimes, là ?', 'Anonyme'],
+    ['Connais-toi toi-même.', 'Temple de Delphes'],
+    ['La vie est trop courte pour être petite.', 'Benjamin Disraeli'],
+    ['Le temps est ce que nous voulons le plus, et ce que nous utilisons le plus mal.', 'William Penn'],
+  ];
+
+  const QUESTIONS = [
+    'Qu’est-ce que tu voulais faire en ouvrant cette page ?',
+    'Comment tu te sens, là, maintenant ?',
+    'Que ferais-tu des 20 prochaines minutes si tu les gardais pour toi ?',
+    'La dernière vidéo valait-elle le coup ?',
+    'De quoi as-tu besoin en ce moment : repos, mouvement, contact ?',
+    'Tu te souviens de la vidéo d’il y a cinq minutes ?',
+  ];
+
+  // Couleurs calmes qui tournent d'un arrêt à l'autre (jamais de rouge).
+  const ACCENTS = ['#7aa2f7', '#9ece6a', '#e0af68', '#bb9af7', '#7dcfff', '#73daca'];
+
+  /** Hachage FNV-1a : même texte → même nombre. */
+  function hash(str) {
+    let x = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      x ^= str.charCodeAt(i);
+      x = Math.imul(x, 16777619);
+    }
+    return x >>> 0;
+  }
+
+  /** Élément n° index d'une liste mélangée selon une graine : chaque arrêt du jour tombe sur un autre. */
+  function pick(list, seed, index) {
+    if (!list.length) return undefined;
+    const start = hash(seed) % list.length;
+    return list[(start + (index || 0)) % list.length];
+  }
+
+  /** n éléments distincts de la liste, stables pour une graine donnée. */
+  function pickMany(list, n, seed) {
+    const out = [];
+    const order = list.map((x, i) => [hash(`${seed}|${i}`), x]).sort((a, b) => a[0] - b[0]);
+    for (const [, x] of order.slice(0, n)) out.push(x);
+    return out;
+  }
+
+  /**
+   * Seconde du jour où proposer le prochain arrêt. L'intervalle varie un peu (± 10 %, 2 min au plus)
+   * pour que l'écran ne devienne pas un réflexe.
+   */
+  function nextBreakAt(fromSec, everyMin, seed) {
+    const base = everyMin * 60;
+    const spread = Math.min(120, Math.round(base * 0.1));
+    const jitter = spread ? (hash(seed) % (2 * spread + 1)) - spread : 0;
+    return fromSec + Math.max(60, base + jitter);
+  }
+
+  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -408,6 +487,10 @@
     }
     textarea { min-height: 90px; resize: vertical; }
     input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+    blockquote { margin: 14px 0; padding: 4px 0 4px 14px; border-left: 3px solid var(--accent); font-style: italic; }
+    blockquote footer { font-style: normal; color: #9aa0aa; font-size: 13px; margin-top: 4px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .chip { font-size: 13px; padding: 5px 10px; border-radius: 999px; background: #232731; border: 1px solid rgba(255,255,255,.12); }
     .hidden { display: none !important; }
   `;
 
@@ -601,6 +684,132 @@
 
   /** Appelé après chaque changement de réglage. Les fonctions suivantes s'y branchent. */
   function applySettings() {}
+
+  /* ---------- Point d'arrêt ---------- */
+
+  /** État des arrêts du jour : prochain seuil (en secondes du jour) et nombre d'arrêts montrés. */
+  function breakState() {
+    const s = settings();
+    const key = today();
+    let b = store.get('break', null);
+    if (!b || b.day !== key) {
+      b = { day: key, nextAt: nextBreakAt(0, s.breakEvery, key), count: 0 };
+      store.set('break', b);
+    }
+    return b;
+  }
+
+  let armedAt = 0; // moment où le seuil a été franchi : on attend la fin de la vidéo
+  let pausedByUs = [];
+  const ARMED_FALLBACK_MS = 5 * 60e3; // vidéo très longue : on n'attend pas plus de 5 min
+
+  function pauseVideos() {
+    pausedByUs = [];
+    for (const v of document.querySelectorAll('video')) {
+      if (!v.paused) {
+        v.pause();
+        pausedByUs.push(v);
+      }
+    }
+  }
+
+  function resumeVideos() {
+    for (const v of pausedByUs) {
+      if (v.isConnected) v.play().catch(() => {});
+    }
+    pausedByUs = [];
+  }
+
+  /*
+   * Le point d'arrêt est fait de sections. Les fonctions suivantes (dépassement, noir et blanc,
+   * blocage) ajoutent les leurs dans breakSections et leurs boutons dans breakButtons.
+   * ctx : { s, d, count, accent, continueBtn, finish(action) }
+   */
+  const breakSections = [];
+  const breakButtons = [];
+
+  function showBreak() {
+    armedAt = 0;
+    const s = settings();
+    const b = breakState();
+    b.count += 1;
+    store.set('break', b);
+    bumpToday('breaks');
+    flush();
+    pauseVideos();
+    const d = todayData();
+    const seed = `${today()}|${b.count}`;
+    const accent = ACCENTS[(b.count - 1) % ACCENTS.length];
+
+    const finish = (action) => {
+      const st = breakState();
+      st.nextAt = nextBreakAt(todayData().sec, settings().breakEvery, seed);
+      store.set('break', st);
+      if (action === 'continue') {
+        bumpToday('continues');
+        closeLayer();
+        resumeVideos();
+      } else if (action === 'stop') {
+        bumpToday('stops');
+        showStopped();
+      }
+    };
+
+    const continueBtn = h('button', { onclick: () => finish('continue') }, 'Continuer');
+    const ctx = { s, d, count: b.count, accent, continueBtn, finish };
+
+    const card = h('div', { class: 'card', style: `--accent:${accent}` },
+      h('h2', {}, "Point d'arrêt"),
+      h('p', {}, h('strong', {}, formatDuration(d.sec)), ` de vidéos courtes aujourd'hui · ${d.videos} vidéos`),
+      breakSections.map((fn) => fn(ctx)),
+      s.quotes ? quoteNode(pick(QUOTES, today(), b.count - 1)) : null,
+      h('p', {}, pick(QUESTIONS, `${today()}|q`, b.count - 1)),
+      s.alternatives.length
+        ? h('div', {}, h('p', { class: 'muted' }, 'Envie d’autre chose ?'),
+          h('div', { class: 'chips' }, pickMany(s.alternatives, 3, seed).map((a) => h('span', { class: 'chip' }, a))))
+        : null,
+      h('div', { class: 'row' },
+        h('button', { class: 'primary', onclick: () => finish('stop') }, "J'arrête là"),
+        breakButtons.map((fn) => fn(ctx)),
+        continueBtn),
+      h('p', { class: 'muted' }, 'Cet écran change de couleur et de phrase à chaque fois, pour que tu continues à le voir.')
+    );
+    showLayer(card, false);
+  }
+
+  function quoteNode(q) {
+    if (!q) return null;
+    return h('blockquote', {}, q[0], h('footer', {}, `— ${q[1]}`));
+  }
+
+  function showStopped() {
+    const d = todayData();
+    showLayer(h('div', { class: 'card' },
+      h('h2', {}, 'C’est noté.'),
+      h('p', {}, `Les vidéos restent en pause. Tu repars avec ${formatDuration(d.sec)} au compteur aujourd'hui.`),
+      h('div', { class: 'row' },
+        h('button', {
+          class: 'primary',
+          onclick: () => {
+            window.close();
+            location.href = 'about:blank';
+          },
+        }, 'Quitter la page'),
+        h('button', { onclick: closeLayer }, 'Fermer cet écran'))
+    ), true);
+  }
+
+  on('tick', (platform, playing) => {
+    if (!platform || !playing || layerOpen()) return;
+    const b = breakState();
+    const sec = todayData().sec + pending;
+    if (!armedAt && sec >= b.nextAt) armedAt = Date.now();
+    if (armedAt && Date.now() - armedAt > ARMED_FALLBACK_MS) showBreak();
+  });
+
+  on('videoEnd', () => {
+    if (armedAt && !layerOpen()) showBreak();
+  });
 
   /* ---------- Boucle principale ---------- */
 
