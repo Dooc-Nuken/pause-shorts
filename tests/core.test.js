@@ -1,0 +1,36 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const C = require('../pause-shorts.user.js');
+
+test('dayKey : la journée commence à startHour', () => {
+  assert.equal(C.dayKey(new Date(2026, 11, 12, 1, 30), 4), '2026-12-11');
+  assert.equal(C.dayKey(new Date(2026, 11, 12, 4, 0), 4), '2026-12-12');
+  assert.equal(C.dayKey(new Date(2026, 11, 12, 0, 10), 0), '2026-12-12');
+});
+
+test('platformOf : seules les pages de vidéos courtes comptent', () => {
+  assert.equal(C.platformOf('https://www.youtube.com/shorts/abc123'), 'youtube');
+  assert.equal(C.platformOf('https://m.youtube.com/shorts/abc123'), 'youtube');
+  assert.equal(C.platformOf('https://www.youtube.com/watch?v=abc'), null);
+  assert.equal(C.platformOf('https://www.instagram.com/reels/xyz/'), 'instagram');
+  assert.equal(C.platformOf('https://www.instagram.com/reel/xyz/'), 'instagram');
+  assert.equal(C.platformOf('https://www.instagram.com/'), null);
+  assert.equal(C.platformOf('https://www.tiktok.com/foryou'), 'tiktok');
+  assert.equal(C.platformOf('pas une url'), null);
+});
+
+test('formatDuration', () => {
+  assert.equal(C.formatDuration(42), '42 s');
+  assert.equal(C.formatDuration(754), '12 min');
+  assert.equal(C.formatDuration(3900), '1 h 05');
+});
+
+test('addSeconds ne modifie pas l\'objet reçu', () => {
+  const d0 = {};
+  const d1 = C.addSeconds(d0, '2026-12-12', 'tiktok', 5);
+  const d2 = C.addSeconds(d1, '2026-12-12', 'youtube', 3);
+  assert.deepEqual(d0, {});
+  assert.equal(d2['2026-12-12'].sec, 8);
+  assert.deepEqual(d2['2026-12-12'].byPlatform, { tiktok: 5, youtube: 3 });
+  assert.equal(d1['2026-12-12'].sec, 5);
+});
