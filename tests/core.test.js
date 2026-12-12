@@ -73,3 +73,15 @@ test('stats : moyennes hors aujourd\'hui, jours vides = 0, séries', () => {
   assert.equal(st.last14[13].key, '2026-12-12');
   assert.equal(C.stats({}, '2026-12-12', 30).avg7, null);
 });
+
+test('bump, ordinal, isLoop', () => {
+  const d = C.bump(C.bump({}, '2026-12-12', 'videos'), '2026-12-12', 'videos', 2);
+  assert.equal(d['2026-12-12'].videos, 3);
+  assert.equal(d['2026-12-12'].sec, 0);
+  assert.equal(C.ordinal(1), '1re');
+  assert.equal(C.ordinal(4), '4e');
+  assert.equal(C.isLoop(14.5, 0.2, 15), true);
+  assert.equal(C.isLoop(3, 0.2, 15), false); // retour en arrière manuel au début
+  assert.equal(C.isLoop(14.5, 14.8, 15), false);
+  assert.equal(C.isLoop(14.5, 0.2, NaN), false);
+});
