@@ -119,3 +119,9 @@ test('les couleurs des arrêts ne contiennent pas de rouge vif', () => {
 test('fillMessage remplace temps et objectif', () => {
   assert.equal(C.fillMessage('{temps} sur {objectif}, {temps}', 2700, 30), '45 min sur 30 min, 45 min');
 });
+
+test('grayLevel : 0 avant l\'objectif, 1 à deux fois l\'objectif', () => {
+  assert.equal(C.grayLevel(1000, 30), 0);
+  assert.equal(C.grayLevel(2700, 30), 0.5);
+  assert.equal(C.grayLevel(99999, 30), 1);
+});

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.6.0
+// @version      0.7.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -305,7 +305,13 @@
       .replace(/\{objectif\}/g, formatDuration(goalMin * 60));
   }
 
-  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage };
+  /** Désaturation progressive : 0 jusqu'à l'objectif, gris complet à deux fois l'objectif. */
+  function grayLevel(sec, goalMin) {
+    const goal = goalMin * 60;
+    return Math.min(1, Math.max(0, (sec - goal) / goal));
+  }
+
+  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -349,7 +355,7 @@
   let lastPlayAt = 0; // dernière seconde de vidéo courte vue dans cet onglet
 
   /* Petits événements internes : les fonctions suivantes s'y abonnent. */
-  const hooks = { session: [], videoEnd: [], tick: [] };
+  const hooks = { session: [], videoEnd: [], tick: [], continue: [] };
   function on(name, fn) {
     hooks[name].push(fn);
   }
@@ -627,12 +633,17 @@
 
   const PLATFORM_NAMES = { youtube: 'YouTube Shorts', instagram: 'Instagram Reels', tiktok: 'TikTok' };
 
+  /** Boutons d'action en haut de l'onglet Stats. Chaque fonction rend un bouton ou null. */
+  const panelActions = [];
+
   function statsTab() {
     const s = settings();
     flush();
     const st = stats(days(), today(), s.dailyGoal);
     const fmtAvg = (v) => (v === null ? 'pas encore de données' : formatDuration(v) + ' / jour');
     const box = h('div', {});
+    const actions = panelActions.map((fn) => fn()).filter(Boolean);
+    if (actions.length) box.append(h('div', { class: 'row', style: 'margin-top:0' }, actions));
     box.append(
       h('p', {}, h('strong', {}, formatDuration(st.today)), ` aujourd'hui · objectif ${s.dailyGoal} min`),
       h('p', {}, `Moyenne 7 jours : ${fmtAvg(st.avg7)}`),
@@ -692,7 +703,9 @@
   }
 
   /** Appelé après chaque changement de réglage. Les fonctions suivantes s'y branchent. */
-  function applySettings() {}
+  function applySettings() {
+    applyGray();
+  }
 
   /* ---------- Point d'arrêt ---------- */
 
@@ -756,6 +769,7 @@
       store.set('break', st);
       if (action === 'continue') {
         bumpToday('continues');
+        emit('continue');
         closeLayer();
         resumeVideos();
       } else if (action === 'stop') {
@@ -845,6 +859,63 @@
     }
     return nodes;
   });
+
+  /* ---------- Noir et blanc ---------- */
+
+  function grayOn() {
+    const g = store.get('gray', null);
+    return Boolean(g && g.day === today() && g.on);
+  }
+
+  function setGray(on) {
+    store.set('gray', { day: today(), on });
+    applyGray();
+  }
+
+  let grayStyle = null;
+  let grayApplied = -1;
+
+  /** Filtre gris sur toute la page, seulement sur les pages de vidéos courtes. */
+  function applyGray() {
+    const s = settings();
+    let level = 0;
+    if (platformOf(location.href)) {
+      if (grayOn()) level = 1;
+      else if (s.grayProgressive) level = grayLevel(todayData().sec + pending, s.dailyGoal);
+    }
+    level = Math.round(level * 100) / 100;
+    if (level === grayApplied) return;
+    grayApplied = level;
+    if (!grayStyle) {
+      grayStyle = document.createElement('style');
+      (document.head || document.documentElement).appendChild(grayStyle);
+    }
+    grayStyle.textContent = level ? `html { filter: grayscale(${level}) !important; }` : '';
+  }
+
+  breakButtons.push((ctx) => {
+    if (grayOn() || ctx.d.continues < ctx.s.grayAfter) return null;
+    return h('button', {
+      onclick: () => {
+        setGray(true);
+        ctx.finish('continue');
+      },
+    }, 'Continuer en noir et blanc');
+  });
+
+  on('continue', () => {
+    const s = settings();
+    if (s.grayAuto && !grayOn() && todayData().continues >= s.grayAfter) setGray(true);
+  });
+
+  panelActions.push(() => h('button', {
+    onclick: () => {
+      setGray(!grayOn());
+      openPanel('stats');
+    },
+  }, grayOn() ? 'Remettre la couleur' : 'Passer en noir et blanc'));
+
+  on('tick', () => applyGray());
 
   on('tick', (platform, playing) => {
     if (!platform || !playing || layerOpen()) return;
