@@ -151,3 +151,10 @@ test('formatClock', () => {
   assert.equal(C.formatClock(new Date(2026, 11, 12, 18, 5).getTime(), now), '18:05');
   assert.equal(C.formatClock(new Date(2026, 11, 13, 4, 0).getTime(), now), 'demain 04:00');
 });
+
+test('hideCss : règles par site, rien ailleurs', () => {
+  assert.match(C.hideCss('www.youtube.com'), /ytd-reel-shelf-renderer/);
+  assert.match(C.hideCss('www.instagram.com'), /a\[href="\/reels\/"\]/);
+  assert.equal(C.hideCss('www.tiktok.com'), '');
+  assert.match(C.hideCss('m.youtube.com'), /display: none !important/);
+});
