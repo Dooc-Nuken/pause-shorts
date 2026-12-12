@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.5.0
+// @version      0.6.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -298,7 +298,14 @@
     return fromSec + Math.max(60, base + jitter);
   }
 
-  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt };
+  /** Remplace {temps} et {objectif} dans le message de dépassement. */
+  function fillMessage(template, sec, goalMin) {
+    return template
+      .replace(/\{temps\}/g, formatDuration(sec))
+      .replace(/\{objectif\}/g, formatDuration(goalMin * 60));
+  }
+
+  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -433,7 +440,7 @@
       else if (k in e) e[k] = v;
       else e.setAttribute(k, v === true ? '' : v);
     }
-    for (const k of kids.flat()) {
+    for (const k of kids.flat(Infinity)) {
       if (k !== null && k !== undefined && k !== false) e.append(k.nodeType ? k : String(k));
     }
     return e;
@@ -491,6 +498,8 @@
     blockquote footer { font-style: normal; color: #9aa0aa; font-size: 13px; margin-top: 4px; }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
     .chip { font-size: 13px; padding: 5px 10px; border-radius: 999px; background: #232731; border: 1px solid rgba(255,255,255,.12); }
+    .over { background: #1f2430; border: 1px solid rgba(255,255,255,.12); border-radius: 10px; padding: 10px 14px; margin: 12px 0; }
+    .over .big { font-size: 17px; font-weight: 650; }
     .hidden { display: none !important; }
   `;
 
@@ -798,6 +807,44 @@
         h('button', { onclick: closeLayer }, 'Fermer cet écran'))
     ), true);
   }
+
+  /* ---------- Dépassement de l'objectif ---------- */
+
+  /** « Continuer » reste grisé le temps de lire ; « J'arrête là » marche tout de suite. */
+  function delayButton(btn, seconds) {
+    if (seconds <= 0) return;
+    const label = btn.textContent;
+    let left = seconds;
+    btn.disabled = true;
+    btn.textContent = `${label} (${left})`;
+    const timer = setInterval(() => {
+      left -= 1;
+      if (!btn.isConnected || left <= 0) {
+        clearInterval(timer);
+        btn.disabled = false;
+        btn.textContent = label;
+        return;
+      }
+      btn.textContent = `${label} (${left})`;
+    }, 1000);
+  }
+
+  breakSections.push((ctx) => {
+    const { s, d } = ctx;
+    const nodes = [];
+    if (d.sec > s.dailyGoal * 60) {
+      nodes.push(h('div', { class: 'over' },
+        h('div', { class: 'big' }, `${formatDuration(d.sec)} aujourd'hui · objectif ${formatDuration(s.dailyGoal * 60)}`),
+        h('p', {}, fillMessage(s.goalMessage, d.sec, s.dailyGoal)),
+        h('p', { class: 'muted' }, 'Demain, le compteur repart de zéro.')));
+      delayButton(ctx.continueBtn, s.readDelay);
+    }
+    if (d.continues > 0) {
+      nodes.push(h('p', { class: 'muted' },
+        `Tu as choisi de continuer ${d.continues} fois aujourd'hui.`));
+    }
+    return nodes;
+  });
 
   on('tick', (platform, playing) => {
     if (!platform || !playing || layerOpen()) return;

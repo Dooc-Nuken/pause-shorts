@@ -115,3 +115,7 @@ test('les couleurs des arrêts ne contiennent pas de rouge vif', () => {
     assert.ok(!(r > 200 && g < 120), c);
   }
 });
+
+test('fillMessage remplace temps et objectif', () => {
+  assert.equal(C.fillMessage('{temps} sur {objectif}, {temps}', 2700, 30), '45 min sur 30 min, 45 min');
+});
