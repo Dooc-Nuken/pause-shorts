@@ -1,25 +1,7 @@
-  function tick() {
-    mountUI();
-    const platform = platformOf(location.href);
-    const v = platform && document.visibilityState === 'visible' ? activeVideo() : null;
-    if (v) {
-      const now = Date.now();
-      if (now - Math.max(lastPlayAt, store.get('lastSeen', 0)) > SESSION_GAP_MS) startSession(now);
-      lastPlayAt = now;
-      if (pendingPlatform && pendingPlatform !== platform) flush();
-      pendingPlatform = platform;
-      pending += 1;
-      watchVideo(platform, v);
-    }
-    if (++ticks % 5 === 0) flush();
-    emit('tick', platform, Boolean(v));
-    renderBadge(platform);
-  }
-
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.4.0
+// @version      0.4.1
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -627,12 +609,18 @@
   function tick() {
     mountUI();
     const platform = platformOf(location.href);
-    if (platform && videoPlaying()) {
+    const v = platform && document.visibilityState === 'visible' ? activeVideo() : null;
+    if (v) {
+      const now = Date.now();
+      if (now - Math.max(lastPlayAt, store.get('lastSeen', 0)) > SESSION_GAP_MS) startSession(now);
+      lastPlayAt = now;
       if (pendingPlatform && pendingPlatform !== platform) flush();
       pendingPlatform = platform;
       pending += 1;
+      watchVideo(platform, v);
     }
     if (++ticks % 5 === 0) flush();
+    emit('tick', platform, Boolean(v));
     renderBadge(platform);
   }
 
