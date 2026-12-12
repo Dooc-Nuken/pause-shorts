@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.10.0
+// @version      0.10.1
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -525,6 +525,11 @@
     return e;
   }
 
+  /** Liste de nœuds à plat, sans null ni false : pour Element.append, qui n'aplatit rien. */
+  function nodes(...kids) {
+    return kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false);
+  }
+
   const CSS = `
     :host { all: initial; }
     * { box-sizing: border-box; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
@@ -759,14 +764,14 @@
 
     const pf = Object.entries(st.byPlatform).sort((a, b) => b[1] - a[1]);
     if (pf.length) {
-      box.append(h('h3', {}, 'Par plateforme, 7 jours'),
-        pf.map(([k, v]) => h('p', {}, `${PLATFORM_NAMES[k] || k} : ${formatDuration(v)}`)));
+      box.append(...nodes(h('h3', {}, 'Par plateforme, 7 jours'),
+        pf.map(([k, v]) => h('p', {}, `${PLATFORM_NAMES[k] || k} : ${formatDuration(v)}`))));
     }
     if (st.pastDays30) {
-      box.append(h('h3', {}, 'Jours sous ton objectif'),
+      box.append(...nodes(h('h3', {}, 'Jours sous ton objectif'),
         h('p', {}, `${st.underGoal30} sur les ${st.pastDays30} derniers jours`),
         st.bestStreak > 1 ? h('p', {}, `Meilleure série : ${st.bestStreak} jours d'affilée`) : null,
-        st.currentStreak > 1 ? h('p', {}, `Série en cours : ${st.currentStreak} jours`) : null);
+        st.currentStreak > 1 ? h('p', {}, `Série en cours : ${st.currentStreak} jours`) : null));
     }
     return box;
   }
