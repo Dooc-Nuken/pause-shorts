@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.7.0
+// @version      0.8.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -311,7 +311,48 @@
     return Math.min(1, Math.max(0, (sec - goal) / goal));
   }
 
-  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel };
+  /* ---------- Blocage ---------- */
+
+  /**
+   * Fin d'un blocage choisi, en millisecondes depuis 1970, ou null pour « toujours ».
+   * choice : { kind: 'minutes', minutes } | { kind: 'until', time: 'HH:MM' } | { kind: 'day' } | { kind: 'always' }
+   */
+  function blockEnd(choice, now, startHour) {
+    const t = new Date(now);
+    if (choice.kind === 'minutes') return now + Math.max(1, Math.round(choice.minutes)) * 60e3;
+    if (choice.kind === 'until') {
+      const m = /^(\d{1,2}):(\d{2})$/.exec(choice.time || '');
+      if (!m) return null;
+      const end = new Date(t.getFullYear(), t.getMonth(), t.getDate(), Number(m[1]), Number(m[2]));
+      if (end.getTime() <= now) end.setDate(end.getDate() + 1);
+      return end.getTime();
+    }
+    if (choice.kind === 'day') {
+      const end = new Date(t.getFullYear(), t.getMonth(), t.getDate(), startHour, 0);
+      if (end.getTime() <= now) end.setDate(end.getDate() + 1);
+      return end.getTime();
+    }
+    return null;
+  }
+
+  /** Millisecondes restantes : Infinity pour « toujours », 0 si pas de blocage ou fini. */
+  function blockRemaining(block, now) {
+    if (!block || !block.active) return 0;
+    if (block.forever) return Infinity;
+    return Math.max(0, block.until - now);
+  }
+
+  /** Heure lisible 'HH:MM', avec le jour si ce n'est pas aujourd'hui. */
+  function formatClock(ts, now) {
+    const d = new Date(ts);
+    const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const n = new Date(now);
+    const sameDay = d.toDateString() === n.toDateString();
+    const tomorrow = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1).toDateString() === d.toDateString();
+    return sameDay ? hm : tomorrow ? `demain ${hm}` : `${d.toLocaleDateString('fr-FR')} ${hm}`;
+  }
+
+  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -506,6 +547,12 @@
     .chip { font-size: 13px; padding: 5px 10px; border-radius: 999px; background: #232731; border: 1px solid rgba(255,255,255,.12); }
     .over { background: #1f2430; border: 1px solid rgba(255,255,255,.12); border-radius: 10px; padding: 10px 14px; margin: 12px 0; }
     .over .big { font-size: 17px; font-weight: 650; }
+    .opts { display: grid; gap: 6px; margin: 10px 0; }
+    .opts label { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+    input[type=radio] { accent-color: var(--accent); }
+    .hold { position: relative; overflow: hidden; width: 100%; padding: 12px; font-weight: 600; touch-action: none; user-select: none; }
+    .hold .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--accent); opacity: .35; pointer-events: none; }
+    .hold span { position: relative; }
     .hidden { display: none !important; }
   `;
 
@@ -916,6 +963,183 @@
   }, grayOn() ? 'Remettre la couleur' : 'Passer en noir et blanc'));
 
   on('tick', () => applyGray());
+
+  /* ---------- Blocage volontaire ---------- */
+
+  const HOLD_MS = 3000; // appui long : le blocage est un geste voulu, jamais un clic réflexe
+  const UNLOCK_WAIT_S = 60;
+
+  function blockState() {
+    return store.get('block', null);
+  }
+
+  function isBlocked() {
+    return blockRemaining(blockState(), Date.now()) > 0;
+  }
+
+  /**
+   * Bouton à maintenir enfoncé HOLD_MS. Seuls les vrais gestes (isTrusted) comptent :
+   * un script ou un clic automatique ne peut pas le déclencher.
+   */
+  function holdButton(label, onDone) {
+    const fill = h('div', { class: 'fill' });
+    const btn = h('button', { class: 'hold', type: 'button' }, fill, h('span', {}, label));
+    let start = 0;
+    let raf = 0;
+    const stop = () => {
+      start = 0;
+      cancelAnimationFrame(raf);
+      fill.style.width = '0';
+    };
+    const step = () => {
+      if (!start) return;
+      const pct = Math.min(1, (performance.now() - start) / HOLD_MS);
+      fill.style.width = `${pct * 100}%`;
+      if (pct >= 1) {
+        stop();
+        onDone();
+        return;
+      }
+      raf = requestAnimationFrame(step);
+    };
+    const begin = (e) => {
+      if (!e.isTrusted || start) return;
+      e.preventDefault();
+      start = performance.now();
+      raf = requestAnimationFrame(step);
+    };
+    btn.addEventListener('pointerdown', begin);
+    btn.addEventListener('keydown', (e) => {
+      if (e.key === ' ' || e.key === 'Enter') begin(e);
+    });
+    for (const type of ['pointerup', 'pointerleave', 'pointercancel', 'keyup', 'blur']) btn.addEventListener(type, stop);
+    return btn;
+  }
+
+  function describeBlock(b, now) {
+    if (b.forever) return 'jusqu’à ce que tu le lèves';
+    return `jusqu’à ${formatClock(b.until, now)} (encore ${formatDuration((b.until - now) / 1000)})`;
+  }
+
+  /** Écran de choix de la durée, puis appui long pour confirmer. */
+  function showBlockChooser(prefill) {
+    const s = settings();
+    const choices = [
+      ['m15', '15 minutes', () => ({ kind: 'minutes', minutes: 15 })],
+      ['h1', '1 heure', () => ({ kind: 'minutes', minutes: 60 })],
+      ['custom', null, () => ({ kind: 'minutes', minutes: Number(customMin.value) || 30 })],
+      ['until', null, () => ({ kind: 'until', time: untilTime.value })],
+      ['day', `Jusqu’à demain ${pad(s.startHour)}:00`, () => ({ kind: 'day' })],
+      ['always', 'Toujours (jusqu’à ce que je le lève)', () => ({ kind: 'always' })],
+    ];
+    const customMin = h('input', { type: 'number', min: 1, max: 1440, value: 30 });
+    const untilTime = h('input', { type: 'time', value: '20:00' });
+    let selected = (prefill && prefill.id) || 'h1';
+    const opts = h('div', { class: 'opts' }, choices.map(([id, label]) => {
+      const radio = h('input', { type: 'radio', name: 'ps-block', checked: id === selected, onchange: () => { selected = id; } });
+      if (id === 'custom') return h('label', {}, radio, 'Chrono :', customMin, 'minutes');
+      if (id === 'until') return h('label', {}, radio, 'Jusqu’à', untilTime);
+      return h('label', {}, radio, label);
+    }));
+    const confirm = () => {
+      const now = Date.now();
+      const choice = choices.find((c) => c[0] === selected)[2]();
+      const until = blockEnd(choice, now, s.startHour);
+      if (choice.kind !== 'always' && !until) return;
+      store.set('block', { active: true, forever: choice.kind === 'always', until, since: now, choiceId: selected, choice });
+      pauseVideos();
+      showBlocked();
+    };
+    showLayer(h('div', { class: 'card' },
+      h('h2', {}, 'Bloquer les vidéos courtes'),
+      h('p', {}, 'YouTube Shorts, Instagram Reels et TikTok afficheront un écran calme à la place des vidéos.'),
+      opts,
+      holdButton('Maintenir 3 secondes pour bloquer', confirm),
+      h('p', { class: 'muted' }, 'Tu pourras lever le blocage plus tard, après une minute d’attente.'),
+      h('div', { class: 'row' }, h('button', { onclick: closeLayer }, 'Annuler'))
+    ), true);
+  }
+
+  let blockedCard = null;
+
+  /** Écran calme qui remplace les vidéos courtes pendant le blocage. */
+  function showBlocked() {
+    const b = blockState();
+    const now = Date.now();
+    const remaining = h('p', {}, `Vidéos courtes en pause ${describeBlock(b, now)}.`);
+    const unlock = h('button', { onclick: () => showUnlock() }, 'Lever le blocage…');
+    blockedCard = h('div', { class: 'card', style: '--accent:#73daca' },
+      h('h2', {}, 'Tu as choisi une pause'),
+      remaining,
+      h('p', { class: 'muted' }, `Décidé le ${new Date(b.since).toLocaleString('fr-FR')}.`),
+      h('div', { class: 'row' },
+        h('button', { class: 'primary', onclick: () => { window.close(); location.href = 'about:blank'; } }, 'Quitter la page'),
+        unlock));
+    blockedCard.refresh = () => {
+      remaining.textContent = `Vidéos courtes en pause ${describeBlock(blockState(), Date.now())}.`;
+    };
+    showLayer(blockedCard, false);
+  }
+
+  function showUnlock() {
+    const go = h('button', {
+      onclick: () => {
+        const b = blockState();
+        store.set('block', Object.assign({}, b, { active: false, lifted: true }));
+        blockedCard = null;
+        closeLayer();
+      },
+    }, 'Lever le blocage');
+    delayButton(go, UNLOCK_WAIT_S);
+    blockedCard = h('div', { class: 'card', style: '--accent:#73daca' },
+      h('h2', {}, 'Lever le blocage ?'),
+      h('p', {}, 'C’est ton choix. Prends une minute : si tu le veux toujours après, le bouton s’activera.'),
+      h('p', {}, pick(QUESTIONS, `${today()}|unlock`, Math.floor(Date.now() / 60e3))),
+      h('div', { class: 'row' },
+        h('button', { class: 'primary', onclick: () => showBlocked() }, 'Garder le blocage'),
+        go));
+    showLayer(blockedCard, false);
+  }
+
+  /** Blocage arrivé à son terme : proposer une fois de le reconduire. */
+  function showBlockEnded(b) {
+    store.set('block', Object.assign({}, b, { active: false, noticed: true }));
+    showLayer(h('div', { class: 'card', style: '--accent:#73daca' },
+      h('h2', {}, 'Ton blocage est terminé'),
+      h('p', {}, 'Les vidéos courtes sont de nouveau accessibles. Veux-tu le reconduire ?'),
+      h('div', { class: 'row' },
+        h('button', { class: 'primary', onclick: () => showBlockChooser({ id: b.choiceId }) }, 'Reconduire…'),
+        h('button', { onclick: closeLayer }, 'Non merci'))
+    ), true);
+  }
+
+  // Pendant un blocage, aucune vidéo courte ne démarre, même en arrière-plan.
+  document.addEventListener('play', (e) => {
+    if (platformOf(location.href) && isBlocked() && e.target && e.target.pause) e.target.pause();
+  }, true);
+
+  on('tick', (platform) => {
+    if (!platform) return;
+    const b = blockState();
+    if (isBlocked()) {
+      for (const v of document.querySelectorAll('video')) if (!v.paused) v.pause();
+      if (!layerOpen() || !blockedCard || !blockedCard.isConnected) showBlocked();
+      else if (blockedCard.refresh) blockedCard.refresh();
+    } else if (b && b.active && !b.forever && !b.noticed && !layerOpen()) {
+      showBlockEnded(b);
+    }
+  });
+
+  breakButtons.push((ctx) => h('button', {
+    onclick: () => {
+      ctx.finish('block');
+      showBlockChooser();
+    },
+  }, 'Bloquer…'));
+
+  panelActions.push(() => (isBlocked()
+    ? null
+    : h('button', { onclick: () => showBlockChooser() }, 'Bloquer les vidéos courtes…')));
 
   on('tick', (platform, playing) => {
     if (!platform || !playing || layerOpen()) return;

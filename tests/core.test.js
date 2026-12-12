@@ -125,3 +125,29 @@ test('grayLevel : 0 avant l\'objectif, 1 à deux fois l\'objectif', () => {
   assert.equal(C.grayLevel(2700, 30), 0.5);
   assert.equal(C.grayLevel(99999, 30), 1);
 });
+
+test('blockEnd : chrono, heure, demain, toujours', () => {
+  const now = new Date(2026, 11, 12, 17, 0).getTime();
+  assert.equal(C.blockEnd({ kind: 'minutes', minutes: 15 }, now, 4), now + 15 * 60e3);
+  assert.equal(C.blockEnd({ kind: 'until', time: '18:30' }, now, 4), new Date(2026, 11, 12, 18, 30).getTime());
+  assert.equal(C.blockEnd({ kind: 'until', time: '09:00' }, now, 4), new Date(2026, 11, 13, 9, 0).getTime());
+  assert.equal(C.blockEnd({ kind: 'until', time: 'nimporte' }, now, 4), null);
+  assert.equal(C.blockEnd({ kind: 'day' }, now, 4), new Date(2026, 11, 13, 4, 0).getTime());
+  const nuit = new Date(2026, 11, 13, 1, 0).getTime();
+  assert.equal(C.blockEnd({ kind: 'day' }, nuit, 4), new Date(2026, 11, 13, 4, 0).getTime());
+  assert.equal(C.blockEnd({ kind: 'always' }, now, 4), null);
+});
+
+test('blockRemaining', () => {
+  assert.equal(C.blockRemaining(null, 0), 0);
+  assert.equal(C.blockRemaining({ active: true, forever: true }, 0), Infinity);
+  assert.equal(C.blockRemaining({ active: true, until: 5000 }, 1000), 4000);
+  assert.equal(C.blockRemaining({ active: true, until: 5000 }, 9000), 0);
+  assert.equal(C.blockRemaining({ active: false, forever: true }, 0), 0);
+});
+
+test('formatClock', () => {
+  const now = new Date(2026, 11, 12, 17, 0).getTime();
+  assert.equal(C.formatClock(new Date(2026, 11, 12, 18, 5).getTime(), now), '18:05');
+  assert.equal(C.formatClock(new Date(2026, 11, 13, 4, 0).getTime(), now), 'demain 04:00');
+});
