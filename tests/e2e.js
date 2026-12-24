@@ -221,7 +221,38 @@ async function shot(page, name) {
     await page.context().close();
   }
 
-  // 6. BrainPoints : arrêts immédiats et évaluation après 10 minutes.
+  // 6. BrainPoints : total, historique et état vide.
+  {
+    const yesterday = dayKey(new Date(Date.now() - 86400e3));
+    const twoDaysAgo = dayKey(new Date(Date.now() - 2 * 86400e3));
+    const page = await newPage(browser, {
+      lastSeen: recent,
+      bp: { [twoDaysAgo]: { budget: 50, stop: 20 }, [yesterday]: { refused: 15, control: 100 } },
+    });
+    await page.waitForTimeout(1000);
+    await page.locator('pause-shorts').locator('.badge').click();
+    await clickText(page, 'Points');
+    let u = await ui(page);
+    check('onglet Points affiche le total', /185 BP/.test(u.card || ''), u);
+    check('historique Points affiche les deux journées et détails',
+      /Historique/i.test(u.card || '') && new RegExp(twoDaysAgo.split('-').reverse().join('\\/')).test(u.card || '') &&
+      new RegExp(yesterday.split('-').reverse().join('\\/')).test(u.card || '') &&
+      /Arrêt dans le budget/.test(u.card || '') && /J'arrête là/.test(u.card || '') && /Finalement non/.test(u.card || '') && /Journée en contrôle/.test(u.card || ''), u);
+    check('historique Points sans valeurs parasites', !/null|undefined|\[object/.test(u.card || ''), u);
+    await page.context().close();
+  }
+  {
+    const page = await newPage(browser, { lastSeen: recent, bp: {} });
+    await page.waitForTimeout(1000);
+    await page.locator('pause-shorts').locator('.badge').click();
+    await clickText(page, 'Points');
+    const u = await ui(page);
+    check('onglet Points sans points', /Pas encore de points/.test(u.card || ''), u);
+    check('onglet Points vide sans valeurs parasites', !/null|undefined|\[object/.test(u.card || ''), u);
+    await page.context().close();
+  }
+
+  // 7. BrainPoints : arrêts immédiats et évaluation après 10 minutes.
   {
     const page = await newPage(browser, {
       lastSeen: recent,

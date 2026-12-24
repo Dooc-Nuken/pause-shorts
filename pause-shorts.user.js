@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.12.0
+// @version      0.13.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -138,6 +138,10 @@
   /* ---------- BrainPoints : on gagne en s'arrêtant bien, jamais de points retirés ---------- */
 
   const POINTS = { budget: 50, stop: 20, spontaneous: 20, refused: 15, control: 100, free: 10 };
+  const POINT_LABELS = {
+    budget: 'Arrêt dans le budget', stop: "J'arrête là", spontaneous: 'Arrêt spontané',
+    refused: 'Finalement non', control: 'Journée en contrôle', free: 'Journée sans vidéo',
+  };
   const SPONTANEOUS_MAX = 5; // par jour
   const BUDGET_GRACE_SEC = 5 * 60; // la vidéo en cours a le droit de finir
   const MIN_SESSION_SEC = 5; // en dessous, on n'a rien regardé : la session ne compte pas
@@ -153,6 +157,15 @@
 
   function totalPoints(ledger) {
     return Object.values(ledger || {}).reduce((sum, day) => sum + Object.values(day || {}).reduce((a, n) => a + n, 0), 0);
+  }
+
+  /** Historique des journées créditées, de la plus récente à la plus ancienne. */
+  function pointsHistory(ledger) {
+    return Object.entries(ledger || {}).map(([day, entries]) => {
+      const gains = Object.entries(entries || {}).filter(([, points]) => Number(points) > 0)
+        .map(([kind, points]) => [POINT_LABELS[kind] || kind, Number(points)]);
+      return { day, total: gains.reduce((sum, [, points]) => sum + points, 0), gains };
+    }).filter((entry) => entry.total > 0).sort((a, b) => b.day.localeCompare(a.day));
   }
 
   /** Bonus d'une journée finie : 'control', 'free' (aucune vidéo) ou null. L'objectif retenu est celui de ce jour-là. */
@@ -419,6 +432,11 @@
     return Math.max(0, block.until - now);
   }
 
+  /** '2026-12-31' → '31/12/2026'. */
+  function frenchDay(key) {
+    return key.split('-').reverse().join('/');
+  }
+
   /** Heure lisible 'HH:MM', avec le jour si ce n'est pas aujourd'hui. */
   function formatClock(ts, now) {
     const d = new Date(ts);
@@ -461,7 +479,7 @@
     return list.length ? `${list.join(',\n')} { display: none !important; }` : '';
   }
 
-  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, addPoints, totalPoints, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
+  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, addPoints, totalPoints, pointsHistory, frenchDay, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, POINT_LABELS, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -898,7 +916,37 @@
     return box;
   }
 
-  const TABS = [['stats', 'Stats', statsTab], ['settings', 'Réglages', settingsTab]];
+  /** BrainPoints : total, historique par journée, et comment en gagner. */
+  function pointsTab() {
+    const ledger = store.get('bp', {});
+    const history = pointsHistory(ledger);
+    const box = h('div', {});
+    box.append(
+      h('p', { style: 'font-size:30px;font-weight:700;margin:4px 0' }, `${totalPoints(ledger)} BP`),
+      h('p', {}, 'On gagne des points en s\'arrêtant bien. Ils ne baissent jamais.'),
+      h('p', { class: 'muted' }, '« J’arrête là » et « Finalement non » comptent tout de suite. Le budget tenu et l’arrêt spontané, 10 minutes après la dernière vidéo, ou à ta prochaine visite.'),
+      h('h3', {}, 'Historique')
+    );
+    if (!history.length) {
+      box.append(h('p', {}, settings().entryScreen
+        ? 'Pas encore de points. Choisis un budget en entrant, et arrête-toi à temps.'
+        : 'Pas encore de points. Active l’écran d’entrée dans les réglages pour choisir un budget.'));
+    } else {
+      for (const entry of history.slice(0, 30)) {
+        box.append(h('div', { style: 'padding:8px 0;border-bottom:1px solid rgba(255,255,255,.1)' },
+          h('strong', {}, `${frenchDay(entry.day)} · +${entry.total} BP`),
+          ...entry.gains.map(([label, points]) => h('p', { class: 'muted', style: 'margin:3px 0 0' }, `${label} : +${points}`))));
+      }
+      const older = history.length - 30;
+      if (older > 0) box.append(h('p', { class: 'muted' }, older === 1 ? '1 journée plus ancienne' : `${older} journées plus anciennes`));
+    }
+    box.append(h('details', { style: 'margin-top:14px' },
+      h('summary', {}, 'Comment en gagner'),
+      ...Object.entries(POINTS).map(([kind, points]) => h('p', { class: 'muted' }, `${POINT_LABELS[kind]} : +${points}`))));
+    return box;
+  }
+
+  const TABS = [['stats', 'Stats', statsTab], ['points', 'Points', pointsTab], ['settings', 'Réglages', settingsTab]];
 
   function openPanel(tabId) {
     settleIfOver(Date.now());

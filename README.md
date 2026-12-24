@@ -23,6 +23,7 @@ Rien n'est envoyé nulle part : toutes les données restent dans le stockage de 
 - **Noir et blanc** proposé après la Xe fois où l'on continue, ou désaturation progressive.
 - **Blocage volontaire** (15 min, 1 h, chrono, jusqu'à une heure, jusqu'à demain, toujours) par appui long de 3 s. Le lever demande une minute d'attente.
 - **Stats** : moyennes 7 et 30 jours, 14 derniers jours, par plateforme, jours sous l'objectif.
+- **BrainPoints** : total gagné et historique des points dans le panneau.
 - **Masquer** l'onglet et les étagères Shorts (YouTube) et l'onglet Reels (Instagram), en option.
 
 Clic sur le badge, ou menu de l'extension « Stats et réglages », pour tout régler.
