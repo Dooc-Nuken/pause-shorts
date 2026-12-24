@@ -121,7 +121,7 @@ test('BP : ajout immuable et n nul ou négatif sans effet', () => {
 test('BP jour : journée contrôlée donne 100 une seule fois', () => {
   const days = { '2026-12-11': { sec: 600, sessions: 1, controlled: 1, goal: 30 } };
   const a = C.evaluateDays({ ledger: {}, days, last: '2026-12-10', today: '2026-12-12', goalMin: 20 });
-  const b = C.evaluateDays({ ledger: a.ledger, days, last: a.last, today: '2026-12-12', goalMin: 20 });
+  const b = C.evaluateDays({ ledger: a.ledger, days, last: '2026-12-10', today: '2026-12-12', goalMin: 20 }); // même jour rejugé
   assert.equal(C.POINTS.control, 100);
   assert.deepEqual(a, b);
   assert.equal(b.ledger['2026-12-11'].control, 100);
@@ -134,6 +134,15 @@ test('BP jour : jours sans vidéo donnent chacun 10, même absents', () => {
     '2026-12-10': { free: 10 }, '2026-12-11': { free: 10 }, '2026-12-12': { free: 10 },
   });
   assert.equal(r.last, '2026-12-12');
+});
+
+test('BP jour : une session non contrôlée à cheval sur 4 h compte pour les deux jours', () => {
+  const r = settle({ unlimited: true }, { endDay: '2026-12-13', days: { '2026-12-12': { sec: 60 }, '2026-12-13': { sec: 60 } } });
+  assert.equal(C.dayBonus(r.days['2026-12-12'], 30), null);
+  assert.equal(C.dayBonus(r.days['2026-12-13'], 30), null);
+  const ok = settle({}, { endDay: '2026-12-13', days: { '2026-12-13': { sec: 60 } } });
+  assert.equal(ok.days['2026-12-12'].sessions, 1);
+  assert.equal(ok.days['2026-12-13'].sessions, undefined);
 });
 
 test('BP jour : session non contrôlée ne donne rien', () => {

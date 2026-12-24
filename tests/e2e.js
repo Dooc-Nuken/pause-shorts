@@ -285,6 +285,22 @@ async function shot(page, name) {
     await page.context().close();
   }
 
+  // Session d'hier encore ouverte : hier attend.
+  {
+    const yesterday = dayKey(new Date(Date.now() - 86400e3));
+    const dayBefore = dayKey(new Date(Date.now() - 2 * 86400e3));
+    const page = await newPage(browser, {
+      lastSeen: recent,
+      bpDay: dayBefore,
+      days: { [yesterday]: { sec: 600, videos: 1, sessions: 1, controlled: 1, goal: 30 } },
+      session: { start: recent, day: yesterday, sec: 60, budget: 5, budgetMin: 5, budgetFrom: 0, extensions: 0, unlimited: false, prompted: false, settled: false, videos: 1 },
+    });
+    await page.waitForTimeout(1500);
+    const st = await page.evaluate(() => ['gm:bp', 'gm:bpDay'].map((k) => JSON.parse(localStorage.getItem(k))));
+    check('session d’hier encore ouverte : hier attend', st[0] === null && st[1] === dayBefore, st);
+    await page.context().close();
+  }
+
   // 7. Fin de budget : « Continuer sans limite » relance la vidéo et ne repose plus la question.
   {
     const page = await newPage(browser, {

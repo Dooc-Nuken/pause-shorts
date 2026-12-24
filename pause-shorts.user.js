@@ -193,11 +193,14 @@
     const underGoal = startSec <= goalMin * 60 && endSec <= goalMin * 60;
     const controlled = sessionControlled(sess, underGoal);
     const nextDays = Object.assign({}, days);
-    nextDays[sess.day] = Object.assign(emptyDay(), nextDays[sess.day], {
-      sessions: ((days[sess.day] || {}).sessions || 0) + 1,
-      controlled: ((days[sess.day] || {}).controlled || 0) + (controlled ? 1 : 0),
-      goal: goalMin,
-    });
+    // Non contrôlée et à cheval sur 4 h : elle compte aussi le lendemain, qui n'est donc pas une journée en contrôle.
+    for (const key of controlled || !endDay ? [sess.day] : new Set([sess.day, endDay])) {
+      const day = Object.assign(emptyDay(), days[key]);
+      day.sessions += 1;
+      day.controlled += controlled ? 1 : 0;
+      day.goal = goalMin;
+      nextDays[key] = day;
+    }
     let nextLedger = ledger;
     if (controlled) {
       if (sess.extensions === 0) nextLedger = addPoints(nextLedger, sess.day, 'budget', POINTS.budget);
