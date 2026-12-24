@@ -437,6 +437,49 @@ async function shot(page, name) {
     await page.context().close();
   }
 
+  // 10. Les paliers atteints sont payés une seule fois, et jamais pendant une session.
+  {
+    const page = await newPage(browser, {
+      lastSeen: recent,
+      control: { acc: 0, from: Date.now() - 5 * 3600e3, lastDay: today, paid: 0, best: 0 },
+      session: { start: recent, day: today, sec: 60, budget: 5, extensions: 0, unlimited: false, prompted: false, settled: true },
+    });
+    await page.waitForTimeout(1200);
+    const first = await page.evaluate(() => JSON.parse(localStorage.getItem('gm:bp') || '{}'));
+    check('grades 1 h, 2 h et 4 h payés : 20 BP', first[today]?.grade === 20, first);
+    await page.reload();
+    await page.waitForTimeout(1200);
+    const second = await page.evaluate(() => JSON.parse(localStorage.getItem('gm:bp') || '{}'));
+    check('paiement des grades identique après rechargement', JSON.stringify(first) === JSON.stringify(second), second);
+    check('aucune erreur JS (grades)', page.errors.length === 0, page.errors);
+    await page.context().close();
+
+    const running = await newPage(browser, {
+      lastSeen: recent,
+      control: { acc: 0, from: Date.now() - 5 * 3600e3, lastDay: today, paid: 0, best: 0 },
+      session: { start: recent, day: today, sec: 60, budget: 5, budgetMin: 5, extensions: 0, unlimited: false, prompted: false, settled: false, videos: 1 },
+    });
+    await running.waitForTimeout(1200);
+    const paid = await running.evaluate(() => JSON.parse(localStorage.getItem('gm:control')).paid);
+    check('session en cours : grades pas encore payés', paid === 0, paid);
+    await running.context().close();
+
+    // Session sans budget, finie il y a 11 min : les paliers d'avant sont payés, puis le compteur repart.
+    const end = Date.now() - 11 * 60e3;
+    const start = end - 60e3;
+    const lost = await newPage(browser, {
+      lastSeen: end,
+      control: { acc: 0, from: start - 5 * 3600e3, lastDay: dayKey(new Date(start)), paid: 0, best: 0 },
+      session: { start, day: dayKey(new Date(start)), sec: 60, budget: 0, budgetMin: 0, extensions: 0, unlimited: false, prompted: false, settled: false, videos: 3 },
+    });
+    await lost.waitForTimeout(1200);
+    const after = await lost.evaluate(() => ({ bp: JSON.parse(localStorage.getItem('gm:bp') || '{}'), control: JSON.parse(localStorage.getItem('gm:control')) }));
+    const won = Object.values(after.bp).reduce((n, d) => n + (d.grade || 0), 0);
+    check('session non contrôlée : paliers d\'avant payés', won === 20, after);
+    check('session non contrôlée : compteur à zéro, meilleur grade gardé', after.control.from === end && after.control.paid === 0 && after.control.best === 3, after.control);
+    await lost.context().close();
+  }
+
   await browser.close();
   for (const r of results) console.log(r.join(''));
   const ko = results.filter((r) => r[0].startsWith('KO')).length;

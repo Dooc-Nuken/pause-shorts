@@ -10,3 +10,5 @@
 - **Session** : période de vidéos courtes, terminée après 10 minutes sans vidéo.
 - **Session contrôlée** : session avec budget choisi et tenu, sans dépasser l'objectif du jour.
 - **BrainPoints** : points gagnés en gardant le contrôle de ses sessions.
+- **Grade** : palier de temps passé en contrôle depuis la dernière session non contrôlée.
+- **Temps en contrôle** : durée cumulée depuis la dernière session non contrôlée, hors pause après deux jours sans vidéo.

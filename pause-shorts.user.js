@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.15.0
+// @version      0.16.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -140,11 +140,96 @@
   const POINTS = { budget: 50, stop: 20, spontaneous: 20, refused: 15, control: 100, free: 10 };
   const POINT_LABELS = {
     budget: 'Arrêt dans le budget', stop: "J'arrête là", spontaneous: 'Arrêt spontané',
-    refused: 'Finalement non', control: 'Journée en contrôle', free: 'Journée sans vidéo',
+    refused: 'Finalement non', control: 'Journée en contrôle', free: 'Journée sans vidéo', grade: 'Nouveau palier de grade',
   };
   const SPONTANEOUS_MAX = 5; // par jour
   const BUDGET_GRACE_SEC = 5 * 60; // la vidéo en cours a le droit de finir
   const MIN_SESSION_SEC = 5; // en dessous, on n'a rien regardé : la session ne compte pas
+
+  /* ---------- Grades : temps en contrôle depuis la dernière session non contrôlée ---------- */
+
+  const HOUR_MS = 3600e3;
+  const DAY_MS = 24 * HOUR_MS;
+  const MONTH_MS = 30 * DAY_MS; // durées fixes, pour des paliers toujours pareils
+  const YEAR_MS = 365 * DAY_MS;
+
+  /** Paliers [durée, BP, nom], du plus court au plus long. */
+  const GRADES = [
+    [HOUR_MS, 5, 'Pouce au repos'],
+    [2 * HOUR_MS, 5, 'Pause-café prolongée'],
+    [4 * HOUR_MS, 10, 'Scroll ? Connais pas'],
+    [8 * HOUR_MS, 10, 'Enfant du contrôle'],
+    [10 * HOUR_MS, 15, 'Dix doigts sous contrôle'],
+    [12 * HOUR_MS, 15, 'Midi-minuit sans fil'],
+    [16 * HOUR_MS, 20, 'Goûter sans écran'],
+    [DAY_MS, 50, 'Lune de miel avec le réel'],
+    [4 * DAY_MS, 100, 'Les Quatre Fantastiques'],
+    [7 * DAY_MS, 200, 'Swipe-moi si tu peux'],
+    [14 * DAY_MS, 300, 'Padawan du réel'],
+    [21 * DAY_MS, 400, 'Trois semaines, reels sous contrôle'],
+    [MONTH_MS, 1000, 'JeBy de la Focus'],
+    [2 * MONTH_MS, 1000, 'Maître JeBy'],
+    [3 * MONTH_MS, 1000, 'Saison 1 terminée'],
+    [4 * MONTH_MS, 1000, "Algorithme ? C'est qui ?"],
+    [5 * MONTH_MS, 1000, "Les Shorts, c'est moi qui décide"],
+    [6 * MONTH_MS, 1000, "Demi-tour de l'algo"],
+    [7 * MONTH_MS, 1000, 'Septième ciel du réel'],
+    [8 * MONTH_MS, 1000, 'Pouce en préretraite'],
+    [9 * MONTH_MS, 1000, 'Bébé du réel (9 mois, ça se fête)'],
+    [10 * MONTH_MS, 1000, 'Dix mois, zéro émoi'],
+    [11 * MONTH_MS, 1000, 'Presque-un-an'],
+    [YEAR_MS, 10000, 'Joyeux non-anniversaire'],
+    [2 * YEAR_MS, 10000, 'Terrible two du réel'],
+    ...[3, 4, 5, 6, 7, 8, 9].map((n) => [n * YEAR_MS, 10000, `Vétéran du réel ★${n}`]),
+    [10 * YEAR_MS, 10000, 'Le Grand Débranché'],
+  ].map(([ms, bp, name]) => ({ ms, bp, name }));
+
+  /**
+   * Temps en contrôle. acc : déjà acquis avant from ; lastDay : dernier jour avec vidéo ;
+   * paid : paliers payés depuis la remise à zéro ; best : paliers du meilleur grade atteint.
+   */
+  function newControl(now, today) {
+    return { acc: 0, from: now, lastDay: today, paid: 0, best: 0 };
+  }
+
+  /** Mise en pause du compteur : à la fin du deuxième jour entier sans vidéo. */
+  function pauseAt(lastDay, startHour) {
+    const [y, m, d] = lastDay.split('-').map(Number);
+    return new Date(y, m - 1, d + 3, startHour).getTime();
+  }
+
+  function controlTime(control, now, startHour) {
+    return control.acc + Math.max(0, Math.min(now, pauseAt(control.lastDay, startHour)) - control.from);
+  }
+
+  /** Nombre de paliers atteints. */
+  function gradeCount(ms) {
+    return GRADES.filter((g) => ms >= g.ms).length;
+  }
+
+  function gradeOf(count) {
+    return GRADES[count - 1] || null;
+  }
+
+  /** Effet d'une session finie : contrôlée, le compteur continue ; non contrôlée, il repart de zéro. */
+  function controlAfterSession(control, { controlled, start, end, endDay }, startHour) {
+    if (controlled === null) return control;
+    if (!controlled) return Object.assign({}, control, { acc: 0, from: end, lastDay: endDay, paid: 0 });
+    const resumed = start > pauseAt(control.lastDay, startHour); // la pause ne compte pas
+    return Object.assign({}, control, { lastDay: endDay },
+      resumed ? { acc: controlTime(control, start, startHour), from: start } : {});
+  }
+
+  /** Paie les paliers franchis, chaque fois qu'on les atteint. Rien n'est jamais retiré. */
+  function payGrades(control, ledger, { now, today, startHour }) {
+    const count = gradeCount(controlTime(control, now, startHour));
+    if (count <= control.paid) return { control, ledger };
+    const bp = GRADES.slice(control.paid, count).reduce((n, g) => n + g.bp, 0);
+    return {
+      control: Object.assign({}, control, { paid: count, best: Math.max(control.best, count) }),
+      ledger: addPoints(ledger, today, 'grade', bp),
+    };
+  }
 
   /* ---------- Badges : un geste précis, gagné une fois, jamais tiré au sort ---------- */
 
@@ -551,7 +636,7 @@
     return list.length ? `${list.join(',\n')} { display: none !important; }` : '';
   }
 
-  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, addPoints, totalPoints, pointsHistory, frenchDay, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, POINT_LABELS, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, BADGES, badgeFacts, unlockBadges, badgeList, hourField, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
+  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, addPoints, totalPoints, pointsHistory, frenchDay, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, POINT_LABELS, GRADES, newControl, pauseAt, controlTime, gradeCount, gradeOf, controlAfterSession, payGrades, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, BADGES, badgeFacts, unlockBadges, badgeList, hourField, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -657,11 +742,14 @@
     flush();
     const sess = session(); // relue après flush : ses dernières secondes y sont
     const s = settings();
-    const r = settleSession({
-      sess, ledger: store.get('bp', {}), days: days(), endDay: dayKey(new Date(seen), s.startHour), goalMin: s.dailyGoal,
-    });
+    const endDay = dayKey(new Date(seen), s.startHour);
+    const r = settleSession({ sess, ledger: store.get('bp', {}), days: days(), endDay, goalMin: s.dailyGoal });
     if (r.controlled !== null) {
-      store.set('bp', r.ledger);
+      // Les paliers atteints avant la session restent gagnés, même si elle remet le compteur à zéro.
+      const paid = payGrades(control(), r.ledger, { now: sess.start, today: sess.day, startHour: s.startHour });
+      store.set('control', controlAfterSession(
+        paid.control, { controlled: r.controlled, start: sess.start, end: seen, endDay }, s.startHour));
+      store.set('bp', paid.ledger);
       store.set('days', r.days);
     }
     updateSession({ settled: true });
@@ -689,6 +777,32 @@
     if (!r.added.length) return;
     store.set('badges', r.badges);
     store.set('badgesNew', store.get('badgesNew', []).concat(r.added));
+  }
+
+  /** Temps en contrôle ; commence à la première utilisation. */
+  function control() {
+    const c = store.get('control', null) || newControl(Date.now(), today());
+    if (!store.get('control', null)) store.set('control', c);
+    return c;
+  }
+
+  /** Paliers franchis. Pendant une session, on attend de savoir si elle est contrôlée. */
+  function checkGrades() {
+    const c = control();
+    const sess = session();
+    if (sess.start && !sess.settled) return;
+    const r = payGrades(c, store.get('bp', {}), { now: Date.now(), today: today(), startHour: settings().startHour });
+    if (r.control === c) return;
+    store.set('control', r.control);
+    store.set('bp', r.ledger);
+  }
+
+  /** Tout ce qui se gagne avec le temps. L'ordre compte : les points font gagner des badges. */
+  function evaluateAll() {
+    settleIfOver(Date.now());
+    evaluatePastDays();
+    checkGrades();
+    checkBadges();
   }
 
   /** Ligne « Nouveau badge », montrée une seule fois : au point d'arrêt ou dans le panneau, jamais pendant une vidéo. */
@@ -1042,7 +1156,8 @@
     }
     box.append(h('details', { style: 'margin-top:14px' },
       h('summary', {}, 'Comment en gagner'),
-      ...Object.entries(POINTS).map(([kind, points]) => h('p', { class: 'muted' }, `${POINT_LABELS[kind]} : +${points}`))));
+      ...Object.entries(POINTS).map(([kind, points]) => h('p', { class: 'muted' }, `${POINT_LABELS[kind]} : +${points}`)),
+      h('p', { class: 'muted' }, `${POINT_LABELS.grade} : selon le palier`)));
     return box;
   }
 
@@ -1070,9 +1185,7 @@
   const TABS = [['stats', 'Stats', statsTab], ['points', 'Points', pointsTab], ['badges', 'Badges', badgesTab], ['settings', 'Réglages', settingsTab]];
 
   function openPanel(tabId) {
-    settleIfOver(Date.now());
-    evaluatePastDays();
-    checkBadges();
+    evaluateAll();
     const id = tabId || TABS[0][0];
     const tab = TABS.find((t) => t[0] === id) || TABS[0];
     const card = h('div', { class: 'card' },
@@ -1681,11 +1794,7 @@
     }
     if (ticks++ % 5 === 0) { // dès la première seconde, puis toutes les 5
       flush();
-      if (visible) {
-        settleIfOver(Date.now()); // un seul onglet évalue : pas de points en double
-        evaluatePastDays();
-        checkBadges();
-      }
+      if (visible) evaluateAll(); // un seul onglet évalue : pas de points en double
     }
     emit('tick', platform, Boolean(v));
     renderBadge(platform);
