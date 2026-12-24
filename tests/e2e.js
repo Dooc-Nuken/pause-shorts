@@ -373,6 +373,20 @@ async function shot(page, name) {
     await page.context().close();
   }
 
+  // 9. Un badge gagné est enregistré une seule fois et garde sa date après rechargement.
+  {
+    const page = await newPage(browser, { days: { [today]: { sec: 3600, byPlatform: {}, videos: 1, opens: 0, continues: 0, stops: 0, sessions: 0, controlled: 0 } } });
+    await page.waitForTimeout(1200);
+    const first = await page.evaluate(() => JSON.parse(localStorage.getItem('gm:badges') || '{}'));
+    check('badge Touriste enregistré à la date du jour', first.tourist === today, first);
+    await page.reload();
+    await page.waitForTimeout(1200);
+    const second = await page.evaluate(() => JSON.parse(localStorage.getItem('gm:badges') || '{}'));
+    check('date du badge conservée après rechargement', second.tourist === today, second);
+    check('aucune erreur JS (badges)', page.errors.length === 0, page.errors);
+    await page.context().close();
+  }
+
   await browser.close();
   for (const r of results) console.log(r.join(''));
   const ko = results.filter((r) => r[0].startsWith('KO')).length;

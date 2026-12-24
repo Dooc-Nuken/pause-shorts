@@ -339,3 +339,79 @@ test('hideCss : règles par site, rien ailleurs', () => {
   assert.equal(C.hideCss('www.tiktok.com'), '');
   assert.match(C.hideCss('m.youtube.com'), /display: none !important/);
 });
+
+test('badges : catalogue ordonné, ids uniques et 8 + 10 entrées', () => {
+  assert.equal(C.BADGES.filter((b) => b.side === 'brain').length, 8);
+  assert.equal(C.BADGES.filter((b) => b.side === 'rot').length, 10);
+  assert.equal(new Set(C.BADGES.map((b) => b.id)).size, 18);
+  assert.deepEqual(C.BADGES.map((b) => b.id), ['brake', 'uturn', 'exit', 'thumb', 'chosen', 'comeback', 'bigbrain', 'galaxy', 'tourist', 'regular', 'marathon', 'night', 'morning', 'triathlon', 'fullday', 'steel', 'legend', 'ultimate']);
+});
+
+test('badgeFacts : compteurs de jours, points, heures et plateformes', () => {
+  const facts = C.badgeFacts({
+    days: { '2026-12-20': { halts: 2, stops: 3, fullBudgets: 1, longest: 80, nightSec: 9, morningSec: 10, sec: 60, byPlatform: { youtube: 1, instagram: 1, tiktok: 1 } }, '2026-12-21': { stops: 4, sec: 3600 } },
+    ledger: { '2026-12-20': { refused: 15, spontaneous: 40, budget: 50 } }, sess: { sec: 100 }, today: '2026-12-24', goalMin: 30,
+  });
+  assert.deepEqual([facts.halts, facts.refused, facts.chosenStops, facts.fullBudgets, facts.bp, facts.totalSec, facts.longestSession, facts.nightSec, facts.morningSec, facts.triathlon], [2, true, 9, 1, 105, 3660, 100, 9, 10, true]);
+});
+
+test('badges : seuils, date immuable, ajout unique et conservation', () => {
+  const at = (patch) => C.unlockBadges({ badges: {}, today: '2026-12-24', facts: { halts: 1, refused: true, chosenStops: 10, fullBudgets: 1, bp: 1000, totalSec: 3600, longestSession: 3600, nightSec: C.MIN_SESSION_SEC, morningSec: C.MIN_SESSION_SEC, triathlon: true, ...patch } });
+  const r = at({});
+  assert.ok(r.badges.brake && r.badges.uturn && r.badges.exit && r.badges.chosen && r.badges.bigbrain && r.badges.tourist && r.badges.marathon && r.badges.night && r.badges.morning && r.badges.triathlon);
+  assert.deepEqual(r.added, C.BADGES.filter((b) => r.badges[b.id]).map((b) => b.id));
+  const old = C.unlockBadges({ badges: { brake: '2020-01-01' }, today: '2026-12-24', facts: { halts: 1 } });
+  assert.deepEqual(old, { badges: { brake: '2020-01-01' }, added: [] });
+  assert.deepEqual(C.unlockBadges({ badges: r.badges, today: '2026-12-25', facts: {} }).badges, r.badges);
+});
+
+test('badges : seuils juste en dessous', () => {
+  const f = { halts: 0, refused: false, chosenStops: 9, fullBudgets: 0, bp: 999, totalSec: 3599, longestSession: 3599, nightSec: C.MIN_SESSION_SEC - 1, morningSec: C.MIN_SESSION_SEC - 1, triathlon: false };
+  assert.deepEqual(C.unlockBadges({ badges: {}, today: '2026-12-24', facts: f }).added, []);
+});
+
+test('badges : chaque seuil se débloque à la limite exacte', () => {
+  const cases = {
+    brake: ['halts', 1], uturn: ['refused', true], exit: ['chosenStops', 10], thumb: ['chosenStops', 50],
+    chosen: ['fullBudgets', 1], bigbrain: ['bp', 1000], galaxy: ['bp', 10000], tourist: ['totalSec', 3600],
+    regular: ['totalSec', 36000], marathon: ['longestSession', 3600], night: ['nightSec', C.MIN_SESSION_SEC],
+    morning: ['morningSec', C.MIN_SESSION_SEC], triathlon: ['triathlon', true], fullday: ['totalSec', 86400],
+    steel: ['totalSec', 360000], legend: ['totalSec', 1800000], ultimate: ['totalSec', 3600000],
+  };
+  for (const badge of C.BADGES) {
+    if (badge.id === 'comeback') continue;
+    const [field, threshold] = cases[badge.id];
+    const below = { [field]: typeof threshold === 'boolean' ? false : threshold - 1 };
+    const at = { [field]: threshold };
+    const existing = Object.fromEntries(C.BADGES.filter((b) => b.id !== badge.id).map((b) => [b.id, '2020-01-01']));
+    assert.deepEqual(C.unlockBadges({ badges: existing, facts: below, today: '2026-12-24' }).added, [], `${badge.id} sous le seuil`);
+    assert.deepEqual(C.unlockBadges({ badges: existing, facts: at, today: '2026-12-24' }).added, [badge.id], `${badge.id} au seuil`);
+  }
+});
+
+test('comeback : trois jours au-dessus puis un jour fini sous objectif', () => {
+  const base = { '2026-12-01': { sec: 1801 }, '2026-12-02': { sec: 1801 }, '2026-12-03': { sec: 1801 }, '2026-12-04': { sec: 1800 } };
+  assert.equal(C.badgeFacts({ days: base, ledger: {}, sess: {}, today: '2026-12-05', goalMin: 30 }).comeback, true);
+  assert.equal(C.badgeFacts({ days: { ...base, '2026-12-02': { sec: 0 }, '2026-12-03': { sec: 1801 } }, ledger: {}, sess: {}, today: '2026-12-05', goalMin: 30 }).comeback, false);
+  const { '2026-12-04': _, ...empty } = base; // jour du retour sans aucune vidéo, donc absent
+  assert.equal(C.badgeFacts({ days: empty, ledger: {}, sess: {}, today: '2026-12-05', goalMin: 30 }).comeback, true);
+  assert.equal(C.badgeFacts({ days: { ...base, '2026-12-04': { sec: 0 } }, ledger: {}, sess: {}, today: '2026-12-04', goalMin: 30 }).comeback, false);
+  assert.equal(C.badgeFacts({ days: { ...base, '2026-12-01': { sec: 1600, goal: 40 } }, ledger: {}, sess: {}, today: '2026-12-05', goalMin: 30 }).comeback, false);
+});
+
+test('hourField : bornes locales', () => {
+  assert.equal(C.hourField(new Date(2026, 11, 24, 1, 0)), 'nightSec');
+  assert.equal(C.hourField(new Date(2026, 11, 24, 3, 59)), 'nightSec');
+  assert.equal(C.hourField(new Date(2026, 11, 24, 4, 0)), 'morningSec');
+  assert.equal(C.hourField(new Date(2026, 11, 24, 7, 59)), 'morningSec');
+  assert.equal(C.hourField(new Date(2026, 11, 24, 8, 0)), null);
+});
+
+test('settleSession : longest et fullBudgets', () => {
+  const r = settle({ sec: 300, budgetNoticed: true });
+  assert.equal(r.days['2026-12-12'].fullBudgets, 1);
+  assert.equal(r.days['2026-12-12'].longest, 300);
+  const next = C.settleSession({ sess: { ...sessBase, sec: 120, budgetNoticed: false }, ledger: {}, days: { '2026-12-12': { longest: 500 } }, endDay: '2026-12-12', goalMin: 30 });
+  assert.equal(next.days['2026-12-12'].longest, 500);
+  assert.equal(next.days['2026-12-12'].fullBudgets || 0, 0);
+});
