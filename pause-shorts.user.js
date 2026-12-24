@@ -525,7 +525,10 @@
   function startSession(now) {
     settleIfOver(now);
     bumpToday('opens');
-    store.set('session', { start: now, videos: 0, day: today(), sec: 0, budget: 0, extensions: 0, unlimited: false, prompted: false, settled: false });
+    store.set('session', {
+      start: now, videos: 0, day: today(), sec: 0, budget: 0, extensions: 0, unlimited: false, prompted: false, settled: false,
+    });
+    store.set('lastSeen', now); // tout de suite : un autre onglet croirait sinon la session déjà finie
     emit('session');
   }
 
@@ -1358,6 +1361,13 @@
   /* Budget de session : à la fin de la vidéo, rappeler son propre choix. */
   let budgetArmed = false;
 
+  /** Relu à chaque fois : un autre onglet a pu prolonger ou commencer une autre session. */
+  function budgetOver() {
+    const sess = session();
+    return Boolean(sess.budgetMin) && !sess.budgetNoticed &&
+      (sess.sec || 0) + pending - sess.budgetFrom >= sess.budgetMin * 60;
+  }
+
   function showBudgetEnd() {
     budgetArmed = false;
     const sess = session();
@@ -1388,14 +1398,17 @@
 
   on('tick', (platform, playing) => {
     if (!platform || !playing || layerOpen()) return;
-    const sess = session();
-    if (sess.budgetMin && !sess.budgetNoticed && (sess.sec || 0) + pending - sess.budgetFrom >= sess.budgetMin * 60) {
-      budgetArmed = true;
-    }
+    if (budgetOver()) budgetArmed = true;
   });
 
   on('videoEnd', () => {
-    if (budgetArmed && !layerOpen()) showBudgetEnd();
+    if (budgetArmed && !layerOpen() && budgetOver()) showBudgetEnd();
+  });
+
+  // Nouvelle session : ce qui attendait la fin d'une vidéo de l'ancienne n'a plus lieu d'être.
+  on('session', () => {
+    budgetArmed = false;
+    armedAt = 0;
   });
 
   on('tick', (platform, playing) => {
@@ -1407,7 +1420,7 @@
   });
 
   on('videoEnd', () => {
-    if (armedAt && !layerOpen()) showBreak();
+    if (armedAt && !layerOpen() && todayData().sec + pending >= breakState().nextAt) showBreak();
   });
 
   /* ---------- Masquer les points d'entrée ---------- */

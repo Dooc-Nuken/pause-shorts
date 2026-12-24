@@ -289,6 +289,25 @@ async function shot(page, name) {
     await page.context().close();
   }
 
+  // 8. Deux onglets : la rallonge prise dans l'autre onglet fait taire le rappel de celui-ci.
+  {
+    const page = await newPage(browser, {
+      lastSeen: recent,
+      session: { start: recent, day: today, sec: 300, budget: 5, budgetMin: 5, budgetFrom: 0, extensions: 0, unlimited: false, prompted: false, settled: false, videos: 1 },
+    });
+    await page.waitForTimeout(2500);
+    await page.evaluate(() => {
+      const s = JSON.parse(localStorage.getItem('gm:session'));
+      localStorage.setItem('gm:session', JSON.stringify({ ...s, extensions: 1, budgetFrom: s.sec }));
+    });
+    await page.click('#next');
+    await page.waitForTimeout(1500);
+    const u = await ui(page);
+    check('rallonge prise dans un autre onglet : pas de second rappel', u.card === null, u);
+    check('aucune erreur JS (deux onglets)', page.errors.length === 0, page.errors);
+    await page.context().close();
+  }
+
   await browser.close();
   for (const r of results) console.log(r.join(''));
   const ko = results.filter((r) => r[0].startsWith('KO')).length;
