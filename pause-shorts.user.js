@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.11.0
+// @version      0.12.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -137,7 +137,7 @@
 
   /* ---------- BrainPoints : on gagne en s'arrêtant bien, jamais de points retirés ---------- */
 
-  const POINTS = { budget: 50, stop: 20, spontaneous: 20, refused: 15 };
+  const POINTS = { budget: 50, stop: 20, spontaneous: 20, refused: 15, control: 100, free: 10 };
   const SPONTANEOUS_MAX = 5; // par jour
   const BUDGET_GRACE_SEC = 5 * 60; // la vidéo en cours a le droit de finir
   const MIN_SESSION_SEC = 5; // en dessous, on n'a rien regardé : la session ne compte pas
@@ -153,6 +153,28 @@
 
   function totalPoints(ledger) {
     return Object.values(ledger || {}).reduce((sum, day) => sum + Object.values(day || {}).reduce((a, n) => a + n, 0), 0);
+  }
+
+  /** Bonus d'une journée finie : 'control', 'free' (aucune vidéo) ou null. L'objectif retenu est celui de ce jour-là. */
+  function dayBonus(day, goalMin) {
+    const d = Object.assign(emptyDay(), day);
+    if (!d.sec && !d.videos && !d.sessions) return 'free';
+    const underGoal = d.sec <= (d.goal || goalMin) * 60;
+    return d.sessions && d.controlled === d.sessions && underGoal ? 'control' : null;
+  }
+
+  /** Évalue les jours terminés depuis last, sans modifier le registre ni les jours reçus. */
+  function evaluateDays({ ledger, days, last, today, openDay, goalMin }) {
+    if (!last) return { ledger, last: today }; // premier lancement : une journée entamée ne se juge pas
+    const end = openDay && openDay < today ? openDay : today;
+    const out = Object.assign({}, ledger);
+    let done = last;
+    for (let k = shiftDay(last, 1); k < end; k = shiftDay(k, 1)) {
+      const bonus = dayBonus(days[k], goalMin);
+      if (bonus) out[k] = Object.assign({}, out[k], { [bonus]: POINTS[bonus] }); // écrit, pas additionné
+      done = k;
+    }
+    return { ledger: out, last: done };
   }
 
   /** Budget choisi en entrant et tenu (« Encore 5 min » une fois au plus), jour sous l'objectif. */
@@ -171,11 +193,14 @@
     const underGoal = startSec <= goalMin * 60 && endSec <= goalMin * 60;
     const controlled = sessionControlled(sess, underGoal);
     const nextDays = Object.assign({}, days);
-    nextDays[sess.day] = Object.assign(emptyDay(), nextDays[sess.day], {
-      sessions: ((days[sess.day] || {}).sessions || 0) + 1,
-      controlled: ((days[sess.day] || {}).controlled || 0) + (controlled ? 1 : 0),
-      goal: goalMin,
-    });
+    // Non contrôlée et à cheval sur 4 h : elle compte aussi le lendemain, qui n'est donc pas une journée en contrôle.
+    for (const key of controlled || !endDay ? [sess.day] : new Set([sess.day, endDay])) {
+      const day = Object.assign(emptyDay(), days[key]);
+      day.sessions += 1;
+      day.controlled += controlled ? 1 : 0;
+      day.goal = goalMin;
+      nextDays[key] = day;
+    }
     let nextLedger = ledger;
     if (controlled) {
       if (sess.extensions === 0) nextLedger = addPoints(nextLedger, sess.day, 'budget', POINTS.budget);
@@ -436,7 +461,7 @@
     return list.length ? `${list.join(',\n')} { display: none !important; }` : '';
   }
 
-  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, addPoints, totalPoints, sessionControlled, settleSession, POINTS, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
+  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, addPoints, totalPoints, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -550,6 +575,19 @@
       store.set('days', r.days);
     }
     updateSession({ settled: true });
+  }
+
+  /** Bonus des journées finies depuis la dernière visite. */
+  function evaluatePastDays() {
+    const sess = session();
+    const last = store.get('bpDay', null);
+    const r = evaluateDays({
+      ledger: store.get('bp', {}), days: days(), last, today: today(),
+      openDay: sess.settled ? null : sess.day, goalMin: settings().dailyGoal,
+    });
+    if (r.last === last) return;
+    store.set('bp', r.ledger);
+    store.set('bpDay', r.last);
   }
 
   /** Points donnés tout de suite, au clic. */
@@ -864,6 +902,7 @@
 
   function openPanel(tabId) {
     settleIfOver(Date.now());
+    evaluatePastDays();
     const id = tabId || TABS[0][0];
     const tab = TABS.find((t) => t[0] === id) || TABS[0];
     const card = h('div', { class: 'card' },
@@ -1458,9 +1497,12 @@
       pending += 1;
       watchVideo(platform, v);
     }
-    if (++ticks % 5 === 0) {
+    if (ticks++ % 5 === 0) { // dès la première seconde, puis toutes les 5
       flush();
-      if (visible) settleIfOver(Date.now()); // un seul onglet évalue : pas de points en double
+      if (visible) {
+        settleIfOver(Date.now()); // un seul onglet évalue : pas de points en double
+        evaluatePastDays();
+      }
     }
     emit('tick', platform, Boolean(v));
     renderBadge(platform);
