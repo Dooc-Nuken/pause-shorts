@@ -109,6 +109,29 @@ test('BP : total de tous les jours', () => {
   assert.equal(C.totalPoints({ '2026-12-11': { stop: 20 }, '2026-12-12': { budget: 50, spontaneous: 20 } }), 90);
 });
 
+test('pointsHistory : ordre, détails, jours vides, type inconnu et registre vide', () => {
+  assert.deepEqual(C.pointsHistory({
+    '2026-12-10': { stop: 20, budget: 50 },
+    '2026-12-11': { mystery: 7 },
+    '2026-12-12': { refused: 0 },
+    '2026-12-13': { free: 10, control: 100 },
+  }), [
+    { day: '2026-12-13', total: 110, gains: [['Journée sans vidéo', 10], ['Journée en contrôle', 100]] },
+    { day: '2026-12-11', total: 7, gains: [['mystery', 7]] },
+    { day: '2026-12-10', total: 70, gains: [["J'arrête là", 20], ['Arrêt dans le budget', 50]] },
+  ]);
+  assert.deepEqual(C.pointsHistory({}), []);
+  assert.equal(C.frenchDay('2026-12-31'), '31/12/2026');
+});
+
+test('chaque type de POINTS a un libellé français', () => {
+  assert.deepEqual(Object.keys(C.POINT_LABELS), Object.keys(C.POINTS));
+  assert.deepEqual(C.POINT_LABELS, {
+    budget: 'Arrêt dans le budget', stop: "J'arrête là", spontaneous: 'Arrêt spontané',
+    refused: 'Finalement non', control: 'Journée en contrôle', free: 'Journée sans vidéo',
+  });
+});
+
 test('BP : ajout immuable et n nul ou négatif sans effet', () => {
   const ledger = { '2026-12-12': { stop: 20 } };
   const out = C.addPoints(ledger, '2026-12-12', 'stop', 5);
