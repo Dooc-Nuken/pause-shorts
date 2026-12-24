@@ -25,6 +25,57 @@ test('formatDuration', () => {
   assert.equal(C.formatDuration(3900), '1 h 05');
 });
 
+test('formatSpan : unités les plus grandes et arrondi vers le bas', () => {
+  const h = 3600e3;
+  const d = 24 * h;
+  assert.equal(C.formatSpan(0), '0 min');
+  assert.equal(C.formatSpan(45 * 60e3), '45 min');
+  assert.equal(C.formatSpan(h - 1), '59 min');
+  assert.equal(C.formatSpan(5 * h + 59 * 60e3), '5 h');
+  assert.equal(C.formatSpan(d - 1), '23 h');
+  assert.equal(C.formatSpan(3 * d + h), '3 jours');
+  assert.equal(C.formatSpan(d), '1 jour');
+  assert.equal(C.formatSpan(2 * 30 * d), '2 mois');
+  assert.equal(C.formatSpan(365 * d), '1 an');
+  assert.equal(C.formatSpan(3 * 365 * d), '3 ans');
+});
+
+test('formatSpanLeft : arrondi vers le haut, unité suivante comprise', () => {
+  const h = 3600e3;
+  const d = 24 * h;
+  assert.equal(C.formatSpanLeft(1), '1 min');
+  assert.equal(C.formatSpanLeft(2 * h + 1), '3 h');
+  assert.equal(C.formatSpanLeft(h - 1), '1 h');
+  assert.equal(C.formatSpanLeft(d - 1), '1 jour');
+  assert.equal(C.formatSpanLeft(30 * d - 1), '1 mois');
+  assert.equal(C.formatSpanLeft(365 * d - 1), '1 an');
+});
+
+test('gradeView : état du grade et pause', () => {
+  const h = 3600e3;
+  const now = new Date(2026, 11, 24, 12).getTime();
+  const day = '2026-12-24';
+  const control = (ms, best = 0, lastDay = day) => ({ acc: 0, from: now - ms, lastDay, paid: 0, best });
+  assert.deepEqual(C.gradeView(control(30 * 60e3), now, 4), {
+    current: null, best: null, next: C.GRADES[0], ms: 30 * 60e3, leftMs: 30 * 60e3, paused: false,
+  });
+  const between = C.gradeView(control(5 * h, 2), now, 4);
+  assert.equal(between.current, C.GRADES[2]);
+  assert.equal(between.best, C.GRADES[2]);
+  assert.equal(between.next, C.GRADES[3]);
+  assert.equal(between.leftMs, 3 * h);
+  const last = C.gradeView(control(11 * 365 * 24 * h), now, 4);
+  assert.equal(last.current, C.GRADES.at(-1));
+  assert.equal(last.next, null);
+  assert.equal(last.leftMs, null);
+  const reset = C.gradeView({ acc: 0, from: now, lastDay: day, paid: 0, best: 7 }, now, 4);
+  assert.equal(reset.current, null);
+  assert.equal(reset.best, C.GRADES[6]);
+  const paused = C.gradeView(control(5 * h, 7, '2026-12-20'), now, 4);
+  assert.equal(paused.paused, true);
+  assert.equal(paused.best, C.GRADES[6]);
+});
+
 test('addSeconds ne modifie pas l\'objet reçu', () => {
   const d0 = {};
   const d1 = C.addSeconds(d0, '2026-12-12', 'tiktok', 5);

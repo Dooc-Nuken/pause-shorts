@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.16.0
+// @version      0.17.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -209,6 +209,40 @@
 
   function gradeOf(count) {
     return GRADES[count - 1] || null;
+  }
+
+  /** Ce que le panneau montre. best : jamais sous le grade actuel, gardé après une remise à zéro. */
+  function gradeView(control, now, startHour) {
+    const ms = controlTime(control, now, startHour);
+    const count = gradeCount(ms);
+    const next = GRADES[count] || null;
+    return {
+      current: gradeOf(count),
+      best: gradeOf(Math.max(control.best, count)),
+      next,
+      ms,
+      leftMs: next ? next.ms - ms : null,
+      paused: now >= pauseAt(control.lastDay, startHour),
+    };
+  }
+
+  const SPANS = [[YEAR_MS, 'an', 'ans'], [MONTH_MS, 'mois', 'mois'], [DAY_MS, 'jour', 'jours'], [HOUR_MS, 'h', 'h'], [60e3, 'min', 'min']];
+
+  function spanUnit(ms) {
+    return SPANS.find(([unit]) => ms >= unit) || SPANS[SPANS.length - 1];
+  }
+
+  /** « 45 min », « 5 h », « 3 jours » : une seule unité, arrondie vers le bas. */
+  function formatSpan(ms) {
+    const [unit, one, many] = spanUnit(ms);
+    const n = Math.floor(ms / unit);
+    return `${n} ${n === 1 ? one : many}`;
+  }
+
+  /** Temps restant : arrondi vers le haut, donc jamais « 0 min ». */
+  function formatSpanLeft(ms) {
+    const [unit] = spanUnit(ms);
+    return formatSpan(Math.ceil(ms / unit) * unit);
   }
 
   /** Effet d'une session finie : contrôlée, le compteur continue ; non contrôlée, il repart de zéro. */
@@ -636,7 +670,7 @@
     return list.length ? `${list.join(',\n')} { display: none !important; }` : '';
   }
 
-  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, addPoints, totalPoints, pointsHistory, frenchDay, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, POINT_LABELS, GRADES, newControl, pauseAt, controlTime, gradeCount, gradeOf, controlAfterSession, payGrades, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, BADGES, badgeFacts, unlockBadges, badgeList, hourField, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
+  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, formatSpan, formatSpanLeft, emptyDay, addSeconds, addPoints, totalPoints, pointsHistory, frenchDay, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, POINT_LABELS, GRADES, newControl, pauseAt, controlTime, gradeCount, gradeOf, gradeView, controlAfterSession, payGrades, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, BADGES, badgeFacts, unlockBadges, badgeList, hourField, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -1130,6 +1164,19 @@
     return box;
   }
 
+  function gradeSection() {
+    const g = gradeView(control(), Date.now(), settings().startHour);
+    const box = h('div', {},
+      h('h3', {}, 'Grade'),
+      h('p', { style: 'font-size:20px;font-weight:700;margin:4px 0' }, g.current ? g.current.name : 'Pas encore de grade'),
+      h('p', {}, `Temps en contrôle : ${formatSpan(g.ms)}`));
+    if (g.paused) box.append(h('p', {}, 'Compteur en pause : deux jours sans vidéo. Il reprend à ta prochaine session contrôlée.'));
+    else if (g.next) box.append(h('p', {}, `Prochain palier : ${g.next.name}, dans ${formatSpanLeft(g.leftMs)}`));
+    if (g.best) box.append(h('p', {}, `Meilleur grade : ${g.best.name}`));
+    box.append(h('p', { class: 'muted' }, 'Le temps en contrôle part de ta dernière session non contrôlée.'));
+    return box;
+  }
+
   /** BrainPoints : total, historique par journée, et comment en gagner. */
   function pointsTab() {
     const ledger = store.get('bp', {});
@@ -1139,6 +1186,7 @@
       h('p', { style: 'font-size:30px;font-weight:700;margin:4px 0' }, `${totalPoints(ledger)} BP`),
       h('p', {}, 'On gagne des points en s\'arrêtant bien. Ils ne baissent jamais.'),
       h('p', { class: 'muted' }, '« J’arrête là » et « Finalement non » comptent tout de suite. Le budget tenu et l’arrêt spontané, 10 minutes après la dernière vidéo, ou à ta prochaine visite.'),
+      gradeSection(),
       h('h3', {}, 'Historique')
     );
     if (!history.length) {

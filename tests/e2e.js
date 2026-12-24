@@ -234,6 +234,7 @@ async function shot(page, name) {
     await clickText(page, 'Points');
     let u = await ui(page);
     check('onglet Points affiche le total', /185 BP/.test(u.card || ''), u);
+    check('onglet Points affiche la section Grade', /^Grade$/im.test(u.card || '') && /Pas encore de grade/.test(u.card || ''), u);
     check('historique Points affiche les deux journées et détails',
       /Historique/i.test(u.card || '') && new RegExp(twoDaysAgo.split('-').reverse().join('\\/')).test(u.card || '') &&
       new RegExp(yesterday.split('-').reverse().join('\\/')).test(u.card || '') &&
@@ -265,6 +266,7 @@ async function shot(page, name) {
     check('annonce panneau visible une première fois', /Nouveau badge : Pied sur le frein/.test(u.card || ''), u);
     await clickText(page, 'Badges');
     u = await ui(page);
+    check('onglet Badges ne montre pas de grade', !/Meilleur grade|Temps en contrôle|Prochain palier/.test(u.card || ''), u);
     check('onglet Badges affiche le badge obtenu et sa date', /Pied sur le frein/.test(u.card || '') && /Ton premier/.test(u.card || '') && /Obtenu le 20\/12\/2026/.test(u.card || ''), u);
     check('onglet Badges affiche les conditions à venir', /Demi-tour/.test(u.card || '') && /1er « Finalement non »/.test(u.card || ''), u);
     await shot(page, '8-badges');
@@ -478,6 +480,46 @@ async function shot(page, name) {
     check('session non contrôlée : paliers d\'avant payés', won === 20, after);
     check('session non contrôlée : compteur à zéro, meilleur grade gardé', after.control.from === end && after.control.paid === 0 && after.control.best === 3, after.control);
     await lost.context().close();
+  }
+
+  // 11. Le panneau sépare le grade actuel et le meilleur grade conservé.
+  {
+    const page = await newPage(browser, {
+      lastSeen: recent,
+      control: { acc: 0, from: Date.now() - 5 * 3600e3, lastDay: today, paid: 3, best: 8 },
+      bp: { [today]: { grade: 20, stop: 3 } },
+    });
+    await page.waitForTimeout(1000);
+    await page.locator('pause-shorts').locator('.badge').click();
+    await clickText(page, 'Points');
+    let u = await ui(page);
+    check('grade actuel de 4 h et meilleur grade séparés', /Scroll \? Connais pas/.test(u.card || '') && /Meilleur grade : Lune de miel avec le réel/.test(u.card || ''), u);
+    check('temps en contrôle et prochain palier affichés', /Temps en contrôle : 5 h/.test(u.card || '') && /Prochain palier : Enfant du contrôle, dans 3 h/.test(u.card || ''), u);
+    check('grade Points sans valeurs parasites', !/null|undefined|NaN/.test(u.card || ''), u);
+    await shot(page, '9-grade');
+    await page.context().close();
+  }
+  {
+    const old = Date.now() - 11 * 60e3;
+    const page = await newPage(browser, {
+      lastSeen: old,
+      settings: { entryScreen: false },
+      control: { acc: 0, from: Date.now() - 5 * 3600e3, lastDay: today, paid: 3, best: 8 },
+      bp: { [today]: { grade: 20, stop: 3 } },
+      session: { start: old - 10 * 60e3, day: today, sec: 600, budget: 1, budgetMin: 1, extensions: 0, unlimited: false, prompted: false, settled: false, videos: 1 },
+    });
+    await page.waitForTimeout(1000);
+    await page.locator('pause-shorts').locator('.badge').click();
+    await clickText(page, 'Points');
+    const u = await ui(page);
+    const stored = await page.evaluate(() => ({
+      control: JSON.parse(localStorage.getItem('gm:control')),
+      bp: JSON.parse(localStorage.getItem('gm:bp')),
+    }));
+    check('session non contrôlée remet le grade actuel à zéro et conserve le meilleur grade', /Pas encore de grade/.test(u.card || '') && /Meilleur grade : Lune de miel avec le réel/.test(u.card || ''), { u, stored });
+    check('remise à zéro sans modifier le total de BP', stored.bp[today]?.grade === 20 && stored.bp[today]?.stop === 3 && stored.control.paid === 0, stored);
+    check('session finie sans valeurs parasites', !/null|undefined|NaN/.test(u.card || ''), u);
+    await page.context().close();
   }
 
   await browser.close();
