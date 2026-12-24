@@ -437,9 +437,10 @@ async function shot(page, name) {
     await page.context().close();
   }
 
-  // 10. Les paliers atteints avant une session déjà évaluée sont payés une seule fois.
+  // 10. Les paliers atteints sont payés une seule fois, et jamais pendant une session.
   {
     const page = await newPage(browser, {
+      lastSeen: recent,
       control: { acc: 0, from: Date.now() - 5 * 3600e3, lastDay: today, paid: 0, best: 0 },
       session: { start: recent, day: today, sec: 60, budget: 5, extensions: 0, unlimited: false, prompted: false, settled: true },
     });
@@ -452,6 +453,16 @@ async function shot(page, name) {
     check('paiement des grades identique après rechargement', JSON.stringify(first) === JSON.stringify(second), second);
     check('aucune erreur JS (grades)', page.errors.length === 0, page.errors);
     await page.context().close();
+
+    const running = await newPage(browser, {
+      lastSeen: recent,
+      control: { acc: 0, from: Date.now() - 5 * 3600e3, lastDay: today, paid: 0, best: 0 },
+      session: { start: recent, day: today, sec: 60, budget: 5, budgetMin: 5, extensions: 0, unlimited: false, prompted: false, settled: false, videos: 1 },
+    });
+    await running.waitForTimeout(1200);
+    const paid = await running.evaluate(() => JSON.parse(localStorage.getItem('gm:control')).paid);
+    check('session en cours : grades pas encore payés', paid === 0, paid);
+    await running.context().close();
   }
 
   await browser.close();
