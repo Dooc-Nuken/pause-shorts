@@ -125,11 +125,68 @@ test('pointsHistory : ordre, détails, jours vides, type inconnu et registre vid
 });
 
 test('chaque type de POINTS a un libellé français', () => {
-  assert.deepEqual(Object.keys(C.POINT_LABELS), Object.keys(C.POINTS));
+  assert.deepEqual(Object.keys(C.POINT_LABELS).filter((kind) => kind !== 'grade'), Object.keys(C.POINTS));
   assert.deepEqual(C.POINT_LABELS, {
     budget: 'Arrêt dans le budget', stop: "J'arrête là", spontaneous: 'Arrêt spontané',
-    refused: 'Finalement non', control: 'Journée en contrôle', free: 'Journée sans vidéo',
+    refused: 'Finalement non', control: 'Journée en contrôle', free: 'Journée sans vidéo', grade: 'Nouveau palier de grade',
   });
+});
+
+test('grades : 33 paliers ordonnés, noms et BP conformes', () => {
+  assert.equal(C.GRADES.length, 33);
+  assert.ok(C.GRADES.every((g, i) => i === 0 || g.ms > C.GRADES[i - 1].ms));
+  assert.deepEqual(C.GRADES.slice(0, 7).map(({ bp, name }) => [bp, name]), [
+    [5, 'Pouce au repos'], [5, 'Pause-café prolongée'], [10, 'Scroll ? Connais pas'],
+    [10, 'Enfant du contrôle'], [15, 'Dix doigts sous contrôle'], [15, 'Midi-minuit sans fil'], [20, 'Goûter sans écran'],
+  ]);
+  assert.equal(C.GRADES[7].name, 'Lune de miel avec le réel');
+  assert.equal(C.GRADES[10].name, 'Padawan du réel');
+  assert.equal(C.GRADES[11].name, 'Trois semaines, reels sous contrôle');
+  assert.equal(C.GRADES[12].name, 'JeBy de la Focus');
+  assert.equal(C.GRADES[23].name, 'Joyeux non-anniversaire');
+  assert.deepEqual(C.GRADES.slice(25, 32).map((g) => g.name), Array.from({ length: 7 }, (_, i) => `Vétéran du réel ★${i + 3}`));
+  assert.equal(C.GRADES[32].name, 'Le Grand Débranché');
+});
+
+test('grades : temps, pause de deux jours, sessions et paiement', () => {
+  const hour = 3600000;
+  const now = new Date(2026, 11, 12, 12).getTime();
+  const day = '2026-12-12';
+  const fresh = C.newControl(now, day);
+  assert.deepEqual(fresh, { acc: 0, from: now, lastDay: day, paid: 0, best: 0 });
+  assert.equal(C.gradeCount(C.GRADES[0].ms - 1), 0);
+  assert.equal(C.gradeCount(C.GRADES[0].ms), 1);
+  assert.equal(C.gradeCount(C.GRADES[2].ms), 3);
+  assert.equal(C.gradeOf(0), null);
+  assert.equal(C.gradeOf(1), C.GRADES[0]);
+  assert.equal(C.gradeCount(Infinity), 33);
+
+  const last = '2026-12-10';
+  const pause = C.pauseAt(last, 4);
+  assert.equal(pause, new Date(2026, 11, 13, 4).getTime());
+  const c = { acc: 0, from: new Date(2026, 11, 10, 4).getTime(), lastDay: last, paid: 0, best: 2 };
+  assert.equal(C.controlTime(c, new Date(2026, 11, 12, 4).getTime(), 4), 48 * hour);
+  assert.equal(C.controlTime(c, new Date(2026, 11, 14, 4).getTime(), 4), 72 * hour);
+  assert.equal(C.controlTime({ ...c, from: new Date(2026, 11, 11, 4).getTime(), lastDay: '2026-12-11' }, new Date(2026, 11, 14, 8).getTime(), 4), 72 * hour);
+
+  const resumed = C.controlAfterSession(c, { controlled: true, start: pause + hour, end: pause + 2 * hour, endDay: '2026-12-13' }, 4);
+  assert.deepEqual(resumed, { acc: 72 * hour, from: pause + hour, lastDay: '2026-12-13', paid: 0, best: 2 });
+  const failed = C.controlAfterSession(c, { controlled: false, start: pause, end: pause + hour, endDay: '2026-12-13' }, 4);
+  assert.deepEqual(failed, { acc: 0, from: pause + hour, lastDay: '2026-12-13', paid: 0, best: 2 });
+  assert.equal(C.controlAfterSession(c, { controlled: null, start: 0, end: 0, endDay: '' }, 4), c);
+  assert.deepEqual(C.controlAfterSession(c, { controlled: false, start: pause, end: pause + hour, endDay: '2026-12-13' }, 4), failed);
+
+  const before = { acc: 0, from: now, lastDay: day, paid: 0, best: 0 };
+  const originals = { ...before };
+  const paid = C.payGrades(before, {}, { now: now + 5 * hour, today: day, startHour: 4 });
+  assert.equal(paid.control.paid, 3);
+  assert.equal(paid.control.best, 3);
+  assert.equal(paid.ledger[day].grade, 20);
+  assert.deepEqual(before, originals);
+  assert.deepEqual(C.payGrades(paid.control, paid.ledger, { now: now + 5 * hour, today: day, startHour: 4 }), paid);
+  const reset = C.controlAfterSession(before, { controlled: false, start: now, end: now, endDay: day }, 4);
+  const repaid = C.payGrades(reset, paid.ledger, { now: reset.from + 4 * hour, today: day, startHour: 4 });
+  assert.equal(repaid.ledger[day].grade, 40);
 });
 
 test('BP : ajout immuable et n nul ou négatif sans effet', () => {
