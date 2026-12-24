@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.13.0
+// @version      0.14.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -146,6 +146,65 @@
   const BUDGET_GRACE_SEC = 5 * 60; // la vidéo en cours a le droit de finir
   const MIN_SESSION_SEC = 5; // en dessous, on n'a rien regardé : la session ne compte pas
 
+  /* ---------- Badges : un geste précis, gagné une fois, jamais tiré au sort ---------- */
+
+  const BADGES = [
+    { id: 'brake', side: 'brain', name: 'Pied sur le frein', condition: '1er « J\'arrête là »', text: "Ton premier « J'arrête là ». Personne ne t'a forcé.", earned: (f) => f.halts >= 1 },
+    { id: 'uturn', side: 'brain', name: 'Demi-tour', condition: '1er « Finalement non »', text: 'Tu as fait demi-tour dès l’entrée.', earned: (f) => f.refused },
+    { id: 'exit', side: 'brain', name: 'Sortie de secours', condition: '10 arrêts choisis', text: 'Tu connais le chemin, maintenant.', earned: (f) => f.chosenStops >= 10 },
+    { id: 'thumb', side: 'brain', name: 'Pouce libre', condition: '50 arrêts choisis', text: 'Ton pouce bosse un peu moins.', earned: (f) => f.chosenStops >= 50 },
+    { id: 'chosen', side: 'brain', name: 'Rot choisi', condition: 'Budget fixé en entrant, arrêt à la fin du budget', text: "Tu as regardé, mais c'est toi qui as décidé combien.", earned: (f) => f.fullBudgets >= 1 },
+    { id: 'comeback', side: 'brain', name: 'Comeback', condition: 'Retour sous l’objectif après 3 jours au-dessus', text: 'La reprise compte plus que la chute.', earned: (f) => f.comeback },
+    { id: 'bigbrain', side: 'brain', name: 'Gros cerveau', condition: '1 000 BP', text: '', earned: (f) => f.bp >= 1000 },
+    { id: 'galaxy', side: 'brain', name: 'Galaxy brain', condition: '10 000 BP', text: 'Ça déborde un peu du crâne.', earned: (f) => f.bp >= 10000 },
+    { id: 'tourist', side: 'rot', name: 'Touriste', condition: '1 h au total', text: 'Bienvenue. La sortie est à gauche.', earned: (f) => f.totalSec >= 3600 },
+    { id: 'regular', side: 'rot', name: 'Habitué', condition: '10 h au total', text: 'Le fil commence à te reconnaître.', earned: (f) => f.totalSec >= 36000 },
+    { id: 'marathon', side: 'rot', name: 'Marathon', condition: '1 h d’affilée dans une session', text: '', earned: (f) => f.longestSession >= 3600 },
+    { id: 'night', side: 'rot', name: 'Couche-tard', condition: "Vidéos après 1 h du mat'", text: 'Le lit était juste à côté.', earned: (f) => f.nightSec >= MIN_SESSION_SEC },
+    { id: 'morning', side: 'rot', name: 'Café-scroll', condition: 'Vidéos avant 8 h', text: 'Même pas un café avant.', earned: (f) => f.morningSec >= MIN_SESSION_SEC },
+    { id: 'triathlon', side: 'rot', name: 'Triathlon', condition: 'YouTube, Insta et TikTok le même jour', text: '', earned: (f) => f.triathlon },
+    { id: 'fullday', side: 'rot', name: 'Journée complète', condition: '24 h au total', text: 'Une journée entière de ta vie, en tranches de 30 s.', earned: (f) => f.totalSec >= 86400 },
+    { id: 'steel', side: 'rot', name: 'Pouce d’acier', condition: '100 h au total', text: '', earned: (f) => f.totalSec >= 360000 },
+    { id: 'legend', side: 'rot', name: 'Légende du swipe', condition: '500 h au total', text: "Les algos t'adorent.", earned: (f) => f.totalSec >= 1800000 },
+    { id: 'ultimate', side: 'rot', name: 'Rot ultime', condition: '1 000 h au total', text: "Là, c'est un mode de vie. Ton choix.", earned: (f) => f.totalSec >= 3600000 },
+  ];
+
+  /** Les chiffres dont dépendent les badges. Les compteurs absents (jours d'une ancienne version) valent 0. */
+  function badgeFacts({ days, ledger, sess, today, goalMin }) {
+    const list = Object.values(days);
+    const sum = (field) => list.reduce((n, d) => n + (d[field] || 0), 0);
+    const over = (key) => Boolean(days[key]) && days[key].sec > (days[key].goal || goalMin) * 60;
+    const spontaneous = Object.values(ledger).reduce((n, d) => n + (d.spontaneous || 0), 0) / POINTS.spontaneous;
+    return {
+      halts: sum('halts'),
+      refused: Object.values(ledger).some((d) => d.refused > 0),
+      chosenStops: sum('stops') + spontaneous,
+      fullBudgets: sum('fullBudgets'),
+      // Trois jours de suite au-dessus, puis un jour fini qui ne l'est pas, même sans aucune vidéo.
+      comeback: Object.keys(days).some((k) => over(k) && over(shiftDay(k, -1)) && over(shiftDay(k, -2)) &&
+        shiftDay(k, 1) < today && !over(shiftDay(k, 1))),
+      bp: totalPoints(ledger),
+      totalSec: sum('sec'),
+      longestSession: Math.max(sess.sec || 0, ...list.map((d) => d.longest || 0)),
+      nightSec: sum('nightSec'),
+      morningSec: sum('morningSec'),
+      triathlon: list.some((d) => ['youtube', 'instagram', 'tiktok'].every((p) => (d.byPlatform || {})[p] > 0)),
+    };
+  }
+
+  /** Ajoute les badges mérités, avec la date du jour. Un badge gagné reste, et garde sa date. */
+  function unlockBadges({ badges, facts, today }) {
+    const added = BADGES.filter((b) => !badges[b.id] && b.earned(facts)).map((b) => b.id);
+    return { badges: Object.assign({}, badges, Object.fromEntries(added.map((id) => [id, today]))), added };
+  }
+
+  /** Compteur du jour pour les badges « Couche-tard » (1 h à 4 h) et « Café-scroll » (4 h à 8 h), ou null. */
+  function hourField(date) {
+    const hour = date.getHours();
+    if (hour >= 1 && hour < 4) return 'nightSec';
+    return hour >= 4 && hour < 8 ? 'morningSec' : null;
+  }
+
   /** Ajoute des points sans modifier le registre reçu. */
   function addPoints(ledger, day, kind, n) {
     if (n <= 0) return ledger;
@@ -212,6 +271,11 @@
       day.sessions += 1;
       day.controlled += controlled ? 1 : 0;
       day.goal = goalMin;
+      day.longest = Math.max(day.longest || 0, sess.sec || 0);
+      // Jusqu'au bout du budget, même en partant avant la fin de la vidéo, donc sans voir l'écran de rappel.
+      if (controlled && !sess.extensions && (sess.budgetNoticed || sess.sec >= sess.budget * 60)) {
+        day.fullBudgets = (day.fullBudgets || 0) + 1;
+      }
       nextDays[key] = day;
     }
     let nextLedger = ledger;
@@ -479,7 +543,7 @@
     return list.length ? `${list.join(',\n')} { display: none !important; }` : '';
   }
 
-  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, addPoints, totalPoints, pointsHistory, frenchDay, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, POINT_LABELS, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
+  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, addPoints, totalPoints, pointsHistory, frenchDay, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, POINT_LABELS, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, BADGES, badgeFacts, unlockBadges, hourField, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -608,6 +672,17 @@
     store.set('bpDay', r.last);
   }
 
+  /** Badges gagnés depuis la dernière fois. badgesNew : ceux qui restent à annoncer. */
+  function checkBadges() {
+    const facts = badgeFacts({
+      days: days(), ledger: store.get('bp', {}), sess: session(), today: today(), goalMin: settings().dailyGoal,
+    });
+    const r = unlockBadges({ badges: store.get('badges', {}), facts, today: today() });
+    if (!r.added.length) return;
+    store.set('badges', r.badges);
+    store.set('badgesNew', store.get('badgesNew', []).concat(r.added));
+  }
+
   /** Points donnés tout de suite, au clic. */
   function earn(kind) {
     store.set('bp', addPoints(store.get('bp', {}), today(), kind, POINTS[kind]));
@@ -643,7 +718,11 @@
     if (!pending) return;
     const sess = session();
     if (sess.day && !sess.settled) updateSession({ sec: (sess.sec || 0) + pending });
-    store.set('days', addSeconds(days(), today(), pendingPlatform, pending));
+    const key = today();
+    const nextDays = addSeconds(days(), key, pendingPlatform, pending);
+    const field = hourField(new Date());
+    if (field) nextDays[key][field] = (nextDays[key][field] || 0) + pending;
+    store.set('days', nextDays);
     pending = 0;
   }
 
@@ -951,6 +1030,7 @@
   function openPanel(tabId) {
     settleIfOver(Date.now());
     evaluatePastDays();
+    checkBadges();
     const id = tabId || TABS[0][0];
     const tab = TABS.find((t) => t[0] === id) || TABS[0];
     const card = h('div', { class: 'card' },
@@ -1041,6 +1121,7 @@
       } else if (action === 'stop') {
         earn('stop');
         bumpToday('stops');
+        bumpToday('halts'); // stops compte aussi « Finalement non »
         showStopped();
       }
     };
@@ -1477,7 +1558,14 @@
         ? `Ton intention en arrivant : « ${sess.intention} ». C’est le moment que tu avais fixé.`
         : 'C’est le moment que tu avais fixé en arrivant.'),
       h('div', { class: 'row' },
-        h('button', { class: 'primary', onclick: () => { bumpToday('stops'); showStopped(); } }, "J'arrête là"),
+        h('button', {
+          class: 'primary',
+          onclick: () => {
+            bumpToday('stops');
+            bumpToday('halts');
+            showStopped();
+          },
+        }, "J'arrête là"),
         h('button', { onclick: () => extend(5) }, 'Encore 5 min'),
         h('button', { onclick: () => extend(0) }, 'Continuer sans limite'))
     ), false);
@@ -1550,6 +1638,7 @@
       if (visible) {
         settleIfOver(Date.now()); // un seul onglet évalue : pas de points en double
         evaluatePastDays();
+        checkBadges();
       }
     }
     emit('tick', platform, Boolean(v));

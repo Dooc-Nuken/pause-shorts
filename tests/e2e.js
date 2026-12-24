@@ -266,6 +266,9 @@ async function shot(page, name) {
     await clickText(page, "J'arrête là");
     const stop = await page.evaluate(() => JSON.parse(localStorage.getItem('gm:bp') || '{}'));
     check('point d’arrêt crédite 20 stop', stop[today]?.stop === 20, stop);
+    await page.waitForTimeout(5500);
+    const won = await page.evaluate(() => ['gm:badges', 'gm:badgesNew'].map((k) => JSON.parse(localStorage.getItem(k) || 'null')));
+    check('« J’arrête là » débloque Pied sur le frein, à annoncer', won[0]?.brake === today && won[1]?.includes('brake'), won);
     check('aucune erreur JS (BrainPoints)', page.errors.length === 0, page.errors);
     await page.context().close();
   }
@@ -370,6 +373,20 @@ async function shot(page, name) {
     const u = await ui(page);
     check('rallonge prise dans un autre onglet : pas de second rappel', u.card === null, u);
     check('aucune erreur JS (deux onglets)', page.errors.length === 0, page.errors);
+    await page.context().close();
+  }
+
+  // 9. Un badge gagné est enregistré une seule fois et garde sa date après rechargement.
+  {
+    const page = await newPage(browser, { days: { [today]: { sec: 3600, byPlatform: {}, videos: 1, opens: 0, continues: 0, stops: 0, sessions: 0, controlled: 0 } } });
+    await page.waitForTimeout(1200);
+    const first = await page.evaluate(() => JSON.parse(localStorage.getItem('gm:badges') || '{}'));
+    check('badge Touriste enregistré à la date du jour', first.tourist === today, first);
+    await page.reload();
+    await page.waitForTimeout(1200);
+    const second = await page.evaluate(() => JSON.parse(localStorage.getItem('gm:badges') || '{}'));
+    check('date du badge conservée après rechargement', second.tourist === today, second);
+    check('aucune erreur JS (badges)', page.errors.length === 0, page.errors);
     await page.context().close();
   }
 
