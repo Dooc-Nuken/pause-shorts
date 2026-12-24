@@ -272,7 +272,10 @@
       day.controlled += controlled ? 1 : 0;
       day.goal = goalMin;
       day.longest = Math.max(day.longest || 0, sess.sec || 0);
-      if (controlled && !sess.extensions && sess.budgetNoticed) day.fullBudgets = (day.fullBudgets || 0) + 1; // jusqu'au bout du budget
+      // Jusqu'au bout du budget, même en partant avant la fin de la vidéo, donc sans voir l'écran de rappel.
+      if (controlled && !sess.extensions && (sess.budgetNoticed || sess.sec >= sess.budget * 60)) {
+        day.fullBudgets = (day.fullBudgets || 0) + 1;
+      }
       nextDays[key] = day;
     }
     let nextLedger = ledger;

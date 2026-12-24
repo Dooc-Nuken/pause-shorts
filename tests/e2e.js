@@ -266,6 +266,9 @@ async function shot(page, name) {
     await clickText(page, "J'arrête là");
     const stop = await page.evaluate(() => JSON.parse(localStorage.getItem('gm:bp') || '{}'));
     check('point d’arrêt crédite 20 stop', stop[today]?.stop === 20, stop);
+    await page.waitForTimeout(5500);
+    const won = await page.evaluate(() => ['gm:badges', 'gm:badgesNew'].map((k) => JSON.parse(localStorage.getItem(k) || 'null')));
+    check('« J’arrête là » débloque Pied sur le frein, à annoncer', won[0]?.brake === today && won[1]?.includes('brake'), won);
     check('aucune erreur JS (BrainPoints)', page.errors.length === 0, page.errors);
     await page.context().close();
   }

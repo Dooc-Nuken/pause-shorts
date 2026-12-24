@@ -355,6 +355,11 @@ test('badgeFacts : compteurs de jours, points, heures et plateformes', () => {
   assert.deepEqual([facts.halts, facts.refused, facts.chosenStops, facts.fullBudgets, facts.bp, facts.totalSec, facts.longestSession, facts.nightSec, facts.morningSec, facts.triathlon], [2, true, 9, 1, 105, 3660, 100, 9, 10, true]);
 });
 
+test('badgeFacts : deux plateformes le même jour, la troisième un autre jour, pas de triathlon', () => {
+  const days = { '2026-12-20': { byPlatform: { youtube: 1, instagram: 1 } }, '2026-12-21': { byPlatform: { tiktok: 1 } } };
+  assert.equal(C.badgeFacts({ days, ledger: {}, sess: {}, today: '2026-12-24', goalMin: 30 }).triathlon, false);
+});
+
 test('badges : seuils, date immuable, ajout unique et conservation', () => {
   const at = (patch) => C.unlockBadges({ badges: {}, today: '2026-12-24', facts: { halts: 1, refused: true, chosenStops: 10, fullBudgets: 1, bp: 1000, totalSec: 3600, longestSession: 3600, nightSec: C.MIN_SESSION_SEC, morningSec: C.MIN_SESSION_SEC, triathlon: true, ...patch } });
   const r = at({});
@@ -411,6 +416,11 @@ test('settleSession : longest et fullBudgets', () => {
   const r = settle({ sec: 300, budgetNoticed: true });
   assert.equal(r.days['2026-12-12'].fullBudgets, 1);
   assert.equal(r.days['2026-12-12'].longest, 300);
+  const full = (patch) => settle(patch).days['2026-12-12'].fullBudgets || 0;
+  assert.equal(full({ sec: 301, budgetNoticed: false }), 1); // parti pendant la dernière vidéo
+  assert.equal(full({ sec: 299, budgetNoticed: false }), 0);
+  assert.equal(full({ sec: 500, budgetNoticed: true, extensions: 1 }), 0);
+  assert.equal(full({ sec: 700, budgetNoticed: true }), 0); // non contrôlée
   const next = C.settleSession({ sess: { ...sessBase, sec: 120, budgetNoticed: false }, ledger: {}, days: { '2026-12-12': { longest: 500 } }, endDay: '2026-12-12', goalMin: 30 });
   assert.equal(next.days['2026-12-12'].longest, 500);
   assert.equal(next.days['2026-12-12'].fullBudgets || 0, 0);
