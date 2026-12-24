@@ -463,6 +463,21 @@ async function shot(page, name) {
     const paid = await running.evaluate(() => JSON.parse(localStorage.getItem('gm:control')).paid);
     check('session en cours : grades pas encore payés', paid === 0, paid);
     await running.context().close();
+
+    // Session sans budget, finie il y a 11 min : les paliers d'avant sont payés, puis le compteur repart.
+    const end = Date.now() - 11 * 60e3;
+    const start = end - 60e3;
+    const lost = await newPage(browser, {
+      lastSeen: end,
+      control: { acc: 0, from: start - 5 * 3600e3, lastDay: dayKey(new Date(start)), paid: 0, best: 0 },
+      session: { start, day: dayKey(new Date(start)), sec: 60, budget: 0, budgetMin: 0, extensions: 0, unlimited: false, prompted: false, settled: false, videos: 3 },
+    });
+    await lost.waitForTimeout(1200);
+    const after = await lost.evaluate(() => ({ bp: JSON.parse(localStorage.getItem('gm:bp') || '{}'), control: JSON.parse(localStorage.getItem('gm:control')) }));
+    const won = Object.values(after.bp).reduce((n, d) => n + (d.grade || 0), 0);
+    check('session non contrôlée : paliers d\'avant payés', won === 20, after);
+    check('session non contrôlée : compteur à zéro, meilleur grade gardé', after.control.from === end && after.control.paid === 0 && after.control.best === 3, after.control);
+    await lost.context().close();
   }
 
   await browser.close();

@@ -132,20 +132,23 @@ test('chaque type de POINTS a un libellé français', () => {
   });
 });
 
-test('grades : 33 paliers ordonnés, noms et BP conformes', () => {
-  assert.equal(C.GRADES.length, 33);
-  assert.ok(C.GRADES.every((g, i) => i === 0 || g.ms > C.GRADES[i - 1].ms));
-  assert.deepEqual(C.GRADES.slice(0, 7).map(({ bp, name }) => [bp, name]), [
-    [5, 'Pouce au repos'], [5, 'Pause-café prolongée'], [10, 'Scroll ? Connais pas'],
-    [10, 'Enfant du contrôle'], [15, 'Dix doigts sous contrôle'], [15, 'Midi-minuit sans fil'], [20, 'Goûter sans écran'],
-  ]);
-  assert.equal(C.GRADES[7].name, 'Lune de miel avec le réel');
-  assert.equal(C.GRADES[10].name, 'Padawan du réel');
-  assert.equal(C.GRADES[11].name, 'Trois semaines, reels sous contrôle');
-  assert.equal(C.GRADES[12].name, 'JeBy de la Focus');
-  assert.equal(C.GRADES[23].name, 'Joyeux non-anniversaire');
-  assert.deepEqual(C.GRADES.slice(25, 32).map((g) => g.name), Array.from({ length: 7 }, (_, i) => `Vétéran du réel ★${i + 3}`));
-  assert.equal(C.GRADES[32].name, 'Le Grand Débranché');
+test('grades : 33 paliers, durées, BP et noms de la spec', () => {
+  const h = 3600000;
+  const d = 24 * h;
+  const attendus = [
+    [h, 5, 'Pouce au repos'], [2 * h, 5, 'Pause-café prolongée'], [4 * h, 10, 'Scroll ? Connais pas'],
+    [8 * h, 10, 'Enfant du contrôle'], [10 * h, 15, 'Dix doigts sous contrôle'], [12 * h, 15, 'Midi-minuit sans fil'],
+    [16 * h, 20, 'Goûter sans écran'], [d, 50, 'Lune de miel avec le réel'], [4 * d, 100, 'Les Quatre Fantastiques'],
+    [7 * d, 200, 'Swipe-moi si tu peux'], [14 * d, 300, 'Padawan du réel'], [21 * d, 400, 'Trois semaines, reels sous contrôle'],
+    ...['JeBy de la Focus', 'Maître JeBy', 'Saison 1 terminée', "Algorithme ? C'est qui ?", "Les Shorts, c'est moi qui décide",
+      "Demi-tour de l'algo", 'Septième ciel du réel', 'Pouce en préretraite', 'Bébé du réel (9 mois, ça se fête)',
+      'Dix mois, zéro émoi', 'Presque-un-an'].map((nom, i) => [(i + 1) * 30 * d, 1000, nom]),
+    ...['Joyeux non-anniversaire', 'Terrible two du réel', 'Vétéran du réel ★3', 'Vétéran du réel ★4', 'Vétéran du réel ★5',
+      'Vétéran du réel ★6', 'Vétéran du réel ★7', 'Vétéran du réel ★8', 'Vétéran du réel ★9',
+      'Le Grand Débranché'].map((nom, i) => [(i + 1) * 365 * d, 10000, nom]),
+  ];
+  assert.equal(attendus.length, 33);
+  assert.deepEqual(C.GRADES.map(({ ms, bp, name }) => [ms, bp, name]), attendus);
 });
 
 test('grades : temps, pause de deux jours, sessions et paiement', () => {
@@ -171,10 +174,9 @@ test('grades : temps, pause de deux jours, sessions et paiement', () => {
 
   const resumed = C.controlAfterSession(c, { controlled: true, start: pause + hour, end: pause + 2 * hour, endDay: '2026-12-13' }, 4);
   assert.deepEqual(resumed, { acc: 72 * hour, from: pause + hour, lastDay: '2026-12-13', paid: 0, best: 2 });
-  const failed = C.controlAfterSession(c, { controlled: false, start: pause, end: pause + hour, endDay: '2026-12-13' }, 4);
-  assert.deepEqual(failed, { acc: 0, from: pause + hour, lastDay: '2026-12-13', paid: 0, best: 2 });
+  const failed = C.controlAfterSession(c, { controlled: false, start: pause + hour, end: pause + 2 * hour, endDay: '2026-12-13' }, 4);
+  assert.deepEqual(failed, { acc: 0, from: pause + 2 * hour, lastDay: '2026-12-13', paid: 0, best: 2 });
   assert.equal(C.controlAfterSession(c, { controlled: null, start: 0, end: 0, endDay: '' }, 4), c);
-  assert.deepEqual(C.controlAfterSession(c, { controlled: false, start: pause, end: pause + hour, endDay: '2026-12-13' }, 4), failed);
 
   const before = { acc: 0, from: now, lastDay: day, paid: 0, best: 0 };
   const originals = { ...before };
