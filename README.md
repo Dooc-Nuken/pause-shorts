@@ -30,6 +30,8 @@ Le pourquoi de chaque choix : [`specs/v1.md`](specs/v1.md) et [`research/`](rese
 
 ## Tests
 
+Les deux suites tournent sur chaque PR (`.github/workflows/tests.yml`).
+
 ```
 node --test "tests/*.test.js"
 ```
