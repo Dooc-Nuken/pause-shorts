@@ -287,9 +287,10 @@ async function shot(page, name) {
       days: { [today]: { sec: 3599, byPlatform: { youtube: 3599 }, videos: 1 } },
       break: { day: today, nextAt: 1, count: 0 },
     });
-    await page.waitForTimeout(1800);
+    await page.waitForTimeout(6500);
     let u = await ui(page);
-    check('badge débloqué pendant la vidéo sans écran ni annonce', u.card === null && !/Nouveau badge/.test(u.badge), u);
+    const waiting = await page.evaluate(() => JSON.parse(localStorage.getItem('gm:badgesNew') || '[]'));
+    check('badge débloqué pendant la vidéo, sans écran ni annonce', waiting.includes('tourist') && u.card === null && !/Nouveau badge/.test(u.badge), { u, waiting });
     await page.click('#next');
     await page.waitForTimeout(1000);
     u = await ui(page);
