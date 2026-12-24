@@ -221,6 +221,74 @@ async function shot(page, name) {
     await page.context().close();
   }
 
+  // 6. BrainPoints : arrêts immédiats et évaluation après 10 minutes.
+  {
+    const page = await newPage(browser, {
+      lastSeen: recent,
+      settings: { entryScreen: false },
+      session: { start: recent, day: today, sec: 60, budget: 5, budgetMin: 5, extensions: 0, unlimited: false, prompted: false, settled: false, videos: 1 },
+      break: { day: today, nextAt: 1, count: 0 },
+    });
+    await page.waitForTimeout(1200);
+    await page.click('#next');
+    await page.waitForTimeout(700);
+    await clickText(page, "J'arrête là");
+    const stop = await page.evaluate(() => JSON.parse(localStorage.getItem('gm:bp') || '{}'));
+    check('point d’arrêt crédite 20 stop', stop[today]?.stop === 20, stop);
+    check('aucune erreur JS (BrainPoints)', page.errors.length === 0, page.errors);
+    await page.context().close();
+  }
+  {
+    const page = await newPage(browser, {
+      settings: { entryBreath: 0 },
+    });
+    await page.waitForTimeout(1500);
+    await clickText(page, 'Finalement non');
+    const refused = await page.evaluate(() => JSON.parse(localStorage.getItem('gm:bp') || '{}'));
+    check('Finalement non crédite 15 refused', refused[today]?.refused === 15, refused);
+    check('aucune erreur JS (BrainPoints)', page.errors.length === 0, page.errors);
+    await page.context().close();
+  }
+  {
+    const old = Date.now() - 11 * 60e3;
+    const page = await newPage(browser, {
+      lastSeen: old,
+      settings: { entryScreen: false },
+      session: { start: old - 120000, day: today, sec: 120, budget: 5, budgetMin: 5, extensions: 0, unlimited: false, prompted: false, settled: false, videos: 1 },
+    });
+    await page.waitForTimeout(1500);
+    let bp = await page.evaluate(() => JSON.parse(localStorage.getItem('gm:bp') || '{}'));
+    check('session expirée crédite 50 budget et 20 spontané au chargement', bp[today]?.budget === 50 && bp[today]?.spontaneous === 20, bp);
+    await page.reload();
+    await page.waitForTimeout(1200);
+    const after = await page.evaluate(() => JSON.parse(localStorage.getItem('gm:bp') || '{}'));
+    check('session évaluée reste identique après rechargement', JSON.stringify(bp) === JSON.stringify(after), after);
+    check('aucune erreur JS (BrainPoints)', page.errors.length === 0, page.errors);
+    await page.context().close();
+  }
+
+  // 7. Fin de budget : « Continuer sans limite » relance la vidéo et ne repose plus la question.
+  {
+    const page = await newPage(browser, {
+      lastSeen: recent,
+      session: { start: recent, day: today, sec: 300, budget: 5, budgetMin: 5, budgetFrom: 0, extensions: 0, unlimited: false, prompted: false, settled: false, videos: 1 },
+    });
+    await page.waitForTimeout(2500);
+    await page.click('#next');
+    await page.waitForTimeout(1500);
+    let u = await ui(page);
+    check('fin de budget annoncée', /Tes 5 minutes sont passées/.test(u.card || ''), u);
+    await clickText(page, 'Continuer sans limite');
+    await page.waitForTimeout(2500);
+    await page.click('#next');
+    await page.waitForTimeout(1500);
+    u = await ui(page);
+    const sess = await page.evaluate(() => JSON.parse(localStorage.getItem('gm:session')));
+    check('sans limite : plus de rappel', u.card === null && sess.unlimited === true && sess.prompted === true, { u, sess });
+    check('aucune erreur JS (budget)', page.errors.length === 0, page.errors);
+    await page.context().close();
+  }
+
   await browser.close();
   for (const r of results) console.log(r.join(''));
   const ko = results.filter((r) => r[0].startsWith('KO')).length;

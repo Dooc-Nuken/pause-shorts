@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.10.1
+// @version      0.11.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -132,7 +132,59 @@
   }
 
   function emptyDay() {
-    return { sec: 0, byPlatform: {}, videos: 0, opens: 0, continues: 0, stops: 0 };
+    return { sec: 0, byPlatform: {}, videos: 0, opens: 0, continues: 0, stops: 0, sessions: 0, controlled: 0 };
+  }
+
+  /* ---------- BrainPoints : on gagne en s'arrêtant bien, jamais de points retirés ---------- */
+
+  const POINTS = { budget: 50, stop: 20, spontaneous: 20, refused: 15 };
+  const SPONTANEOUS_MAX = 5; // par jour
+  const BUDGET_GRACE_SEC = 5 * 60; // la vidéo en cours a le droit de finir
+  const MIN_SESSION_SEC = 5; // en dessous, on n'a rien regardé : la session ne compte pas
+
+  /** Ajoute des points sans modifier le registre reçu. */
+  function addPoints(ledger, day, kind, n) {
+    if (n <= 0) return ledger;
+    const out = Object.assign({}, ledger);
+    out[day] = Object.assign({}, out[day]);
+    out[day][kind] = (out[day][kind] || 0) + n;
+    return out;
+  }
+
+  function totalPoints(ledger) {
+    return Object.values(ledger || {}).reduce((sum, day) => sum + Object.values(day || {}).reduce((a, n) => a + n, 0), 0);
+  }
+
+  /** Budget choisi en entrant et tenu (« Encore 5 min » une fois au plus), jour sous l'objectif. */
+  function sessionControlled(sess, underGoal) {
+    return Boolean(sess.budget > 0 && !sess.unlimited && sess.extensions <= 1 &&
+      sess.sec <= (sess.budget + 5 * sess.extensions) * 60 + BUDGET_GRACE_SEC && underGoal);
+  }
+
+  /** Évalue une session terminée et crédite ses points éventuels. */
+  function settleSession({ sess, ledger, days, endDay, goalMin }) {
+    if (!sess || !sess.day || sess.settled || (sess.sec || 0) < MIN_SESSION_SEC) {
+      return { ledger, days, controlled: null };
+    }
+    const startSec = (days[sess.day] || {}).sec || 0;
+    const endSec = (days[endDay] || {}).sec || 0;
+    const underGoal = startSec <= goalMin * 60 && endSec <= goalMin * 60;
+    const controlled = sessionControlled(sess, underGoal);
+    const nextDays = Object.assign({}, days);
+    nextDays[sess.day] = Object.assign(emptyDay(), nextDays[sess.day], {
+      sessions: ((days[sess.day] || {}).sessions || 0) + 1,
+      controlled: ((days[sess.day] || {}).controlled || 0) + (controlled ? 1 : 0),
+      goal: goalMin,
+    });
+    let nextLedger = ledger;
+    if (controlled) {
+      if (sess.extensions === 0) nextLedger = addPoints(nextLedger, sess.day, 'budget', POINTS.budget);
+      const spontaneous = (nextLedger[sess.day] || {}).spontaneous || 0;
+      if (!sess.prompted && spontaneous < SPONTANEOUS_MAX * POINTS.spontaneous) {
+        nextLedger = addPoints(nextLedger, sess.day, 'spontaneous', POINTS.spontaneous);
+      }
+    }
+    return { ledger: nextLedger, days: nextDays, controlled };
   }
 
   /** Ajoute n à un compteur du jour (videos, opens, continues, stops). Retourne un nouvel objet days. */
@@ -384,7 +436,7 @@
     return list.length ? `${list.join(',\n')} { display: none !important; }` : '';
   }
 
-  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
+  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, addPoints, totalPoints, sessionControlled, settleSession, POINTS, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -471,9 +523,35 @@
   }
 
   function startSession(now) {
+    settleIfOver(now);
     bumpToday('opens');
-    store.set('session', { start: now, videos: 0 });
+    store.set('session', { start: now, videos: 0, day: today(), sec: 0, budget: 0, extensions: 0, unlimited: false, prompted: false, settled: false });
     emit('session');
+  }
+
+  /**
+   * Évalue la session une fois finie pour de bon (10 min sans vidéo), pas au clic sur « J'arrête là » :
+   * si on relance la vidéo juste après, c'est la même session.
+   */
+  function settleIfOver(now) {
+    const seen = Math.max(lastPlayAt, store.get('lastSeen', 0));
+    if (session().settled || !seen || now - seen <= SESSION_GAP_MS) return;
+    flush();
+    const sess = session(); // relue après flush : ses dernières secondes y sont
+    const s = settings();
+    const r = settleSession({
+      sess, ledger: store.get('bp', {}), days: days(), endDay: dayKey(new Date(seen), s.startHour), goalMin: s.dailyGoal,
+    });
+    if (r.controlled !== null) {
+      store.set('bp', r.ledger);
+      store.set('days', r.days);
+    }
+    updateSession({ settled: true });
+  }
+
+  /** Points donnés tout de suite, au clic. */
+  function earn(kind) {
+    store.set('bp', addPoints(store.get('bp', {}), today(), kind, POINTS[kind]));
   }
 
   let currentKey = null;
@@ -501,8 +579,11 @@
   }
 
   function flush() {
-    if (lastPlayAt) store.set('lastSeen', lastPlayAt);
+    // Un onglet resté en fond ne doit pas remettre une heure plus vieille que celle d'un autre onglet.
+    if (lastPlayAt > store.get('lastSeen', 0)) store.set('lastSeen', lastPlayAt);
     if (!pending) return;
+    const sess = session();
+    if (sess.day && !sess.settled) updateSession({ sec: (sess.sec || 0) + pending });
     store.set('days', addSeconds(days(), today(), pendingPlatform, pending));
     pending = 0;
   }
@@ -779,6 +860,7 @@
   const TABS = [['stats', 'Stats', statsTab], ['settings', 'Réglages', settingsTab]];
 
   function openPanel(tabId) {
+    settleIfOver(Date.now());
     const id = tabId || TABS[0][0];
     const tab = TABS.find((t) => t[0] === id) || TABS[0];
     const card = h('div', { class: 'card' },
@@ -851,6 +933,7 @@
     store.set('break', b);
     bumpToday('breaks');
     flush();
+    updateSession({ prompted: true });
     pauseVideos();
     const d = todayData();
     const seed = `${today()}|${b.count}`;
@@ -866,6 +949,7 @@
         closeLayer();
         resumeVideos();
       } else if (action === 'stop') {
+        earn('stop');
         bumpToday('stops');
         showStopped();
       }
@@ -1225,7 +1309,8 @@
         updateSession({
           intention: (free.value.trim() || intention).slice(0, 80),
           budgetMin: budget,
-          budgetFrom: todayData().sec + pending,
+          budget,
+          budgetFrom: (session().sec || 0) + pending,
           budgetNoticed: false,
         });
         closeLayer();
@@ -1254,6 +1339,8 @@
         h('button', {
           class: 'primary',
           onclick: () => {
+            if (!session().refusedPaid) earn('refused');
+            updateSession({ refusedPaid: true });
             bumpToday('stops');
             showStopped();
           },
@@ -1274,10 +1361,14 @@
   function showBudgetEnd() {
     budgetArmed = false;
     const sess = session();
-    updateSession({ budgetNoticed: true });
+    updateSession({ budgetNoticed: true, prompted: true });
     pauseVideos();
     const extend = (min) => {
-      updateSession({ budgetMin: min, budgetFrom: todayData().sec + pending, budgetNoticed: false });
+      const now = session();
+      updateSession(Object.assign(
+        { budgetMin: min, budgetFrom: (now.sec || 0) + pending, budgetNoticed: false },
+        min ? { extensions: (now.extensions || 0) + 1 } : { unlimited: true }
+      ));
       bumpToday('continues');
       emit('continue');
       closeLayer();
@@ -1298,7 +1389,7 @@
   on('tick', (platform, playing) => {
     if (!platform || !playing || layerOpen()) return;
     const sess = session();
-    if (sess.budgetMin && !sess.budgetNoticed && todayData().sec + pending - sess.budgetFrom >= sess.budgetMin * 60) {
+    if (sess.budgetMin && !sess.budgetNoticed && (sess.sec || 0) + pending - sess.budgetFrom >= sess.budgetMin * 60) {
       budgetArmed = true;
     }
   });
@@ -1342,7 +1433,9 @@
   function tick() {
     mountUI();
     const platform = platformOf(location.href);
-    const v = platform && document.visibilityState === 'visible' ? activeVideo() : null;
+    const visible = document.visibilityState === 'visible';
+    // Pendant un blocage, la vidéo est arrêtée aussitôt : ni temps, ni ouverture, ni session.
+    const v = platform && visible && !isBlocked() ? activeVideo() : null;
     if (v) {
       const now = Date.now();
       if (now - Math.max(lastPlayAt, store.get('lastSeen', 0)) > SESSION_GAP_MS) startSession(now);
@@ -1352,7 +1445,10 @@
       pending += 1;
       watchVideo(platform, v);
     }
-    if (++ticks % 5 === 0) flush();
+    if (++ticks % 5 === 0) {
+      flush();
+      if (visible) settleIfOver(Date.now()); // un seul onglet évalue : pas de points en double
+    }
     emit('tick', platform, Boolean(v));
     renderBadge(platform);
   }

@@ -7,3 +7,6 @@
 - **Continuer** : choix de reprendre après un point d'arrêt. Compté par jour.
 - **Blocage** : écran calme à la place des vidéos courtes, choisi par l'utilisateur seul (appui long). Durées : chrono, jusqu'à une heure, jusqu'à demain, toujours.
 - **Noir et blanc** : filtre gris sur la page, proposé après la Xe fois où l'on continue.
+- **Session** : période de vidéos courtes, terminée après 10 minutes sans vidéo.
+- **Session contrôlée** : session avec budget choisi et tenu, sans dépasser l'objectif du jour.
+- **BrainPoints** : points gagnés en gardant le contrôle de ses sessions.
