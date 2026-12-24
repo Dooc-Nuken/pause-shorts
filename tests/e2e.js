@@ -252,6 +252,52 @@ async function shot(page, name) {
     await page.context().close();
   }
 
+  // Badges : contenu acquis, conditions à venir et annonce vue une seule fois.
+  {
+    const page = await newPage(browser, {
+      lastSeen: recent,
+      badges: { brake: '2026-12-20' },
+      badgesNew: ['brake', 'unknown-badge'],
+    });
+    await page.waitForTimeout(1000);
+    await page.locator('pause-shorts').locator('.badge').click();
+    let u = await ui(page);
+    check('annonce panneau visible une première fois', /Nouveau badge : Pied sur le frein/.test(u.card || ''), u);
+    await clickText(page, 'Badges');
+    u = await ui(page);
+    check('onglet Badges affiche le badge obtenu et sa date', /Pied sur le frein/.test(u.card || '') && /Ton premier/.test(u.card || '') && /Obtenu le 20\/12\/2026/.test(u.card || ''), u);
+    check('onglet Badges affiche les conditions à venir', /Demi-tour/.test(u.card || '') && /1er « Finalement non »/.test(u.card || ''), u);
+    await shot(page, '8-badges');
+    check('Badges sans valeurs parasites', !/null|undefined|\[object/.test(u.card || ''), u);
+    await clickText(page, 'Points');
+    u = await ui(page);
+    check('annonce vue une fois, absente ensuite', !/Nouveau badge/.test(u.card || ''), u);
+    await page.locator('pause-shorts').locator('button.close').click();
+    await page.locator('pause-shorts').locator('.badge').click();
+    u = await ui(page);
+    check('annonce absente à la réouverture', !/Nouveau badge/.test(u.card || ''), u);
+    await page.context().close();
+  }
+
+  // Un déblocage pendant une vidéo reste discret et est annoncé au prochain point d’arrêt.
+  {
+    const page = await newPage(browser, {
+      lastSeen: recent,
+      settings: { entryScreen: false },
+      days: { [today]: { sec: 3599, byPlatform: { youtube: 3599 }, videos: 1 } },
+      break: { day: today, nextAt: 1, count: 0 },
+    });
+    await page.waitForTimeout(1800);
+    let u = await ui(page);
+    check('badge débloqué pendant la vidéo sans écran ni annonce', u.card === null && !/Nouveau badge/.test(u.badge), u);
+    await page.click('#next');
+    await page.waitForTimeout(1000);
+    u = await ui(page);
+    check('point d’arrêt annonce le badge débloqué', /Point d'arrêt/.test(u.card || '') && /Nouveau badge : Touriste/.test(u.card || ''), u);
+    check('aucune erreur JS (annonce de badge)', page.errors.length === 0, page.errors);
+    await page.context().close();
+  }
+
   // 7. BrainPoints : arrêts immédiats et évaluation après 10 minutes.
   {
     const page = await newPage(browser, {
