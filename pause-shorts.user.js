@@ -924,18 +924,21 @@
     box.append(
       h('p', { style: 'font-size:30px;font-weight:700;margin:4px 0' }, `${totalPoints(ledger)} BP`),
       h('p', {}, 'On gagne des points en s\'arrêtant bien. Ils ne baissent jamais.'),
-      h('p', { class: 'muted' }, 'Les points d’une session arrivent 10 minutes après la dernière vidéo.'),
+      h('p', { class: 'muted' }, '« J’arrête là » et « Finalement non » comptent tout de suite. Le budget tenu et l’arrêt spontané, 10 minutes après la dernière vidéo, ou à ta prochaine visite.'),
       h('h3', {}, 'Historique')
     );
     if (!history.length) {
-      box.append(h('p', {}, 'Pas encore de points. Choisis un budget en entrant, et arrête-toi à temps.'));
+      box.append(h('p', {}, settings().entryScreen
+        ? 'Pas encore de points. Choisis un budget en entrant, et arrête-toi à temps.'
+        : 'Pas encore de points. Active l’écran d’entrée dans les réglages pour choisir un budget.'));
     } else {
       for (const entry of history.slice(0, 30)) {
         box.append(h('div', { style: 'padding:8px 0;border-bottom:1px solid rgba(255,255,255,.1)' },
           h('strong', {}, `${frenchDay(entry.day)} · +${entry.total} BP`),
           ...entry.gains.map(([label, points]) => h('p', { class: 'muted', style: 'margin:3px 0 0' }, `${label} : +${points}`))));
       }
-      if (history.length > 30) box.append(h('p', { class: 'muted' }, `${history.length - 30} journées plus anciennes`));
+      const older = history.length - 30;
+      if (older > 0) box.append(h('p', { class: 'muted' }, older === 1 ? '1 journée plus ancienne' : `${older} journées plus anciennes`));
     }
     box.append(h('details', { style: 'margin-top:14px' },
       h('summary', {}, 'Comment en gagner'),
