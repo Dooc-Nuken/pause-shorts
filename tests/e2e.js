@@ -266,6 +266,24 @@ async function shot(page, name) {
     check('aucune erreur JS (BrainPoints)', page.errors.length === 0, page.errors);
     await page.context().close();
   }
+  {
+    const yesterday = dayKey(new Date(Date.now() - 86400e3));
+    const dayBefore = dayKey(new Date(Date.now() - 2 * 86400e3));
+    const page = await newPage(browser, {
+      bpDay: dayBefore,
+      days: { [yesterday]: { sec: 600, videos: 1, sessions: 1, controlled: 1, goal: 30 } },
+      settings: { entryScreen: false },
+    });
+    await page.waitForTimeout(1200);
+    const bp = await page.evaluate(() => JSON.parse(localStorage.getItem('gm:bp') || '{}'));
+    check('bonus quotidien contrôlé crédité 100', bp[yesterday]?.control === 100, bp);
+    await page.reload();
+    await page.waitForTimeout(1200);
+    const after = await page.evaluate(() => JSON.parse(localStorage.getItem('gm:bp') || '{}'));
+    check('bonus quotidien identique après rechargement', JSON.stringify(bp) === JSON.stringify(after), after);
+    check('aucune erreur JS (bonus quotidien)', page.errors.length === 0, page.errors);
+    await page.context().close();
+  }
 
   // 7. Fin de budget : « Continuer sans limite » relance la vidéo et ne repose plus la question.
   {

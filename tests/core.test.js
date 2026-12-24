@@ -118,6 +118,72 @@ test('BP : ajout immuable et n nul ou négatif sans effet', () => {
   assert.deepEqual(C.addPoints(ledger, '2026-12-12', 'stop', -2), ledger);
 });
 
+test('BP jour : journée contrôlée donne 100 une seule fois', () => {
+  const days = { '2026-12-11': { sec: 600, sessions: 1, controlled: 1, goal: 30 } };
+  const a = C.evaluateDays({ ledger: {}, days, last: '2026-12-10', today: '2026-12-12', goalMin: 20 });
+  const b = C.evaluateDays({ ledger: a.ledger, days, last: a.last, today: '2026-12-12', goalMin: 20 });
+  assert.equal(C.POINTS.control, 100);
+  assert.deepEqual(a, b);
+  assert.equal(b.ledger['2026-12-11'].control, 100);
+});
+
+test('BP jour : jours sans vidéo donnent chacun 10, même absents', () => {
+  const r = C.evaluateDays({ ledger: {}, days: { '2026-12-10': { sec: 0, videos: 0, sessions: 0 } }, last: '2026-12-09', today: '2026-12-13', goalMin: 30 });
+  assert.equal(C.POINTS.free, 10);
+  assert.deepEqual(r.ledger, {
+    '2026-12-10': { free: 10 }, '2026-12-11': { free: 10 }, '2026-12-12': { free: 10 },
+  });
+  assert.equal(r.last, '2026-12-12');
+});
+
+test('BP jour : session non contrôlée ne donne rien', () => {
+  const r = C.evaluateDays({ ledger: {}, days: { '2026-12-11': { sec: 60, videos: 1, sessions: 1, controlled: 0 } }, last: '2026-12-10', today: '2026-12-12', goalMin: 30 });
+  assert.deepEqual(r.ledger, {});
+});
+
+test('BP jour : temps au-dessus de l’objectif ne donne rien', () => {
+  const r = C.evaluateDays({ ledger: {}, days: { '2026-12-11': { sec: 1801, sessions: 1, controlled: 1 } }, last: '2026-12-10', today: '2026-12-12', goalMin: 30 });
+  assert.deepEqual(r.ledger, {});
+});
+
+test('BP jour : objectif enregistré ce jour-là prime sur le réglage actuel', () => {
+  const r = C.evaluateDays({ ledger: {}, days: { '2026-12-11': { sec: 1500, sessions: 1, controlled: 1, goal: 25 } }, last: '2026-12-10', today: '2026-12-12', goalMin: 20 });
+  assert.equal(r.ledger['2026-12-11'].control, 100);
+});
+
+test('BP jour : aujourd’hui n’est jamais évalué', () => {
+  const r = C.evaluateDays({ ledger: {}, days: { '2026-12-11': { sec: 0 }, '2026-12-12': { sec: 0 } }, last: '2026-12-10', today: '2026-12-12', goalMin: 30 });
+  assert.equal(r.ledger['2026-12-11'].free, 10);
+  assert.equal(r.ledger['2026-12-12'], undefined);
+});
+
+test('BP jour : session ouverte depuis hier garde hier en attente', () => {
+  const r = C.evaluateDays({ ledger: {}, days: { '2026-12-11': { sec: 0 } }, last: '2026-12-10', today: '2026-12-12', openDay: '2026-12-11', goalMin: 30 });
+  assert.deepEqual(r, { ledger: {}, last: '2026-12-10' });
+});
+
+test('BP jour : premier lancement ne paie rien et initialise last à today', () => {
+  const r = C.evaluateDays({ ledger: {}, days: {}, today: '2026-12-12', goalMin: 30 });
+  assert.deepEqual(r, { ledger: {}, last: '2026-12-12' });
+});
+
+test('BP jour : secondes sans session ne donnent rien', () => {
+  const r = C.evaluateDays({ ledger: {}, days: { '2026-12-11': { sec: 60, videos: 1, sessions: 0 } }, last: '2026-12-10', today: '2026-12-12', goalMin: 30 });
+  assert.deepEqual(r.ledger, {});
+});
+
+test('BP jour : passage de mois', () => {
+  const r = C.evaluateDays({ ledger: {}, days: { '2026-12-31': { sec: 0, videos: 0, sessions: 0 } }, last: '2026-12-30', today: '2027-01-02', goalMin: 30 });
+  assert.equal(r.ledger['2026-12-31'].free, 10);
+  assert.equal(r.ledger['2027-01-01'].free, 10);
+  assert.equal(r.last, '2027-01-01');
+});
+
+test('BP jour : last égal ou après today reste inchangé', () => {
+  const r = C.evaluateDays({ ledger: {}, days: {}, last: '2026-12-13', today: '2026-12-12', goalMin: 30 });
+  assert.deepEqual(r, { ledger: {}, last: '2026-12-13' });
+});
+
 test('sanitizeSettings : bornes, types, valeurs vides', () => {
   const s = C.sanitizeSettings({ breakEvery: '999', dailyGoal: '', readDelay: 'abc', grayAuto: 1, inconnu: 3 });
   assert.equal(s.breakEvery, 240);
