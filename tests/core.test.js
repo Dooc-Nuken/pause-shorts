@@ -347,6 +347,17 @@ test('badges : catalogue ordonné, ids uniques et 8 + 10 entrées', () => {
   assert.deepEqual(C.BADGES.map((b) => b.id), ['brake', 'uturn', 'exit', 'thumb', 'chosen', 'comeback', 'bigbrain', 'galaxy', 'tourist', 'regular', 'marathon', 'night', 'morning', 'triathlon', 'fullday', 'steel', 'legend', 'ultimate']);
 });
 
+test('badgeList : groupes, comptes, obtenus récents d’abord et ids inconnus ignorés', () => {
+  const list = C.badgeList({ tourist: '2026-12-20', brake: '2026-12-23', mystery: '2026-12-24' });
+  assert.deepEqual(list.brain.slice(0, 2).map((b) => [b.id, b.day]), [['brake', '2026-12-23'], ['uturn', null]]);
+  assert.deepEqual(list.rot.slice(0, 2).map((b) => [b.id, b.day]), [['tourist', '2026-12-20'], ['regular', null]]);
+  assert.equal(list.brain.length, 8);
+  assert.equal(list.rot.length, 10);
+  assert.deepEqual(C.badgeList({}).brain.map((b) => b.id), C.BADGES.filter((b) => b.side === 'brain').map((b) => b.id));
+  assert.equal(C.badgeList({}).brain.every((b) => b.day === null), true);
+  assert.equal(C.badgeList({}).rot.length, 10);
+});
+
 test('badgeFacts : compteurs de jours, points, heures et plateformes', () => {
   const facts = C.badgeFacts({
     days: { '2026-12-20': { halts: 2, stops: 3, fullBudgets: 1, longest: 80, nightSec: 9, morningSec: 10, sec: 60, byPlatform: { youtube: 1, instagram: 1, tiktok: 1 } }, '2026-12-21': { stops: 4, sec: 3600 } },

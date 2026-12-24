@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.14.0
+// @version      0.15.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -196,6 +196,14 @@
   function unlockBadges({ badges, facts, today }) {
     const added = BADGES.filter((b) => !badges[b.id] && b.earned(facts)).map((b) => b.id);
     return { badges: Object.assign({}, badges, Object.fromEntries(added.map((id) => [id, today]))), added };
+  }
+
+  /** Badges par famille : les gagnés d'abord, du plus récent au plus ancien, puis les autres dans l'ordre du catalogue. */
+  function badgeList(badges) {
+    const family = (side) => BADGES.filter((b) => b.side === side)
+      .map(({ id, name, condition, text }) => ({ id, name, condition, text, day: badges[id] || null }))
+      .sort((a, b) => (b.day || '').localeCompare(a.day || ''));
+    return { brain: family('brain'), rot: family('rot') };
   }
 
   /** Compteur du jour pour les badges « Couche-tard » (1 h à 4 h) et « Café-scroll » (4 h à 8 h), ou null. */
@@ -543,7 +551,7 @@
     return list.length ? `${list.join(',\n')} { display: none !important; }` : '';
   }
 
-  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, addPoints, totalPoints, pointsHistory, frenchDay, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, POINT_LABELS, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, BADGES, badgeFacts, unlockBadges, hourField, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
+  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, emptyDay, addSeconds, addPoints, totalPoints, pointsHistory, frenchDay, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, POINT_LABELS, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, BADGES, badgeFacts, unlockBadges, badgeList, hourField, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -683,6 +691,16 @@
     store.set('badgesNew', store.get('badgesNew', []).concat(r.added));
   }
 
+  /** Ligne « Nouveau badge », montrée une seule fois : au point d'arrêt ou dans le panneau, jamais pendant une vidéo. */
+  function takeBadgeAnnouncement() {
+    const ids = store.get('badgesNew', []);
+    if (!ids.length) return null;
+    store.set('badgesNew', []);
+    const names = BADGES.filter((b) => ids.includes(b.id)).map((b) => b.name);
+    if (!names.length) return null;
+    return h('p', { class: 'muted', style: 'margin:0 0 10px' }, `${names.length === 1 ? 'Nouveau badge' : 'Nouveaux badges'} : ${names.join(', ')}`);
+  }
+
   /** Points donnés tout de suite, au clic. */
   function earn(kind) {
     store.set('bp', addPoints(store.get('bp', {}), today(), kind, POINTS[kind]));
@@ -801,6 +819,9 @@
     blockquote footer { font-style: normal; color: #9aa0aa; font-size: 13px; margin-top: 4px; }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
     .chip { font-size: 13px; padding: 5px 10px; border-radius: 999px; background: #232731; border: 1px solid rgba(255,255,255,.12); }
+    .badge-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 8px; }
+    .badge-card { border: 1px solid rgba(255,255,255,.12); border-radius: 9px; padding: 9px; }
+    .badge-card.future { opacity: .7; border-style: dashed; }
     .over { background: #1f2430; border: 1px solid rgba(255,255,255,.12); border-radius: 10px; padding: 10px 14px; margin: 12px 0; }
     .over .big { font-size: 17px; font-weight: 650; }
     .opts { display: grid; gap: 6px; margin: 10px 0; }
@@ -1025,7 +1046,28 @@
     return box;
   }
 
-  const TABS = [['stats', 'Stats', statsTab], ['points', 'Points', pointsTab], ['settings', 'Réglages', settingsTab]];
+  /** Badges gagnés, avec leur date, et à venir, avec leur condition. */
+  function badgesTab() {
+    const list = badgeList(store.get('badges', {}));
+    const box = h('div', {});
+    for (const [key, title] of [['brain', 'BrainBadges'], ['rot', 'RotBadges']]) {
+      const items = list[key];
+      const earned = items.filter((b) => b.day).length;
+      box.append(h('h3', {}, title), h('p', { class: 'muted' }, `${earned} sur ${items.length}`));
+      const grid = h('div', { class: 'badge-grid' });
+      for (const item of items) {
+        grid.append(h('div', { class: `badge-card${item.day ? '' : ' future'}` },
+          h('strong', {}, item.name),
+          item.day
+            ? nodes(item.text ? h('p', {}, item.text) : null, h('p', { class: 'muted' }, `Obtenu le ${frenchDay(item.day)}`))
+            : h('p', { class: 'muted' }, item.condition)));
+      }
+      box.append(grid);
+    }
+    return box;
+  }
+
+  const TABS = [['stats', 'Stats', statsTab], ['points', 'Points', pointsTab], ['badges', 'Badges', badgesTab], ['settings', 'Réglages', settingsTab]];
 
   function openPanel(tabId) {
     settleIfOver(Date.now());
@@ -1034,6 +1076,7 @@
     const id = tabId || TABS[0][0];
     const tab = TABS.find((t) => t[0] === id) || TABS[0];
     const card = h('div', { class: 'card' },
+      takeBadgeAnnouncement(),
       h('div', { class: 'head' },
         h('h2', {}, 'Pause Shorts'),
         h('button', { class: 'close', title: 'Fermer', onclick: closeLayer }, '✕')),
@@ -1104,6 +1147,8 @@
     bumpToday('breaks');
     flush();
     updateSession({ prompted: true });
+    checkBadges();
+    const badgeAnnouncement = takeBadgeAnnouncement();
     pauseVideos();
     const d = todayData();
     const seed = `${today()}|${b.count}`;
@@ -1130,6 +1175,7 @@
     const ctx = { s, d, count: b.count, accent, continueBtn, finish };
 
     const card = h('div', { class: 'card', style: `--accent:${accent}` },
+      badgeAnnouncement,
       h('h2', {}, "Point d'arrêt"),
       h('p', {}, h('strong', {}, formatDuration(d.sec)), ` de vidéos courtes aujourd'hui · ${d.videos} vidéos`),
       breakSections.map((fn) => fn(ctx)),
