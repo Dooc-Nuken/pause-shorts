@@ -35,6 +35,89 @@ test('addSeconds ne modifie pas l\'objet reçu', () => {
   assert.equal(d1['2026-12-12'].sec, 5);
 });
 
+const sessBase = { day: '2026-12-12', sec: 60, budget: 5, extensions: 0, unlimited: false, prompted: false, settled: false };
+const settle = (patch = {}, extra = {}) => C.settleSession({
+  sess: { ...sessBase, ...patch }, ledger: {}, days: {}, endDay: '2026-12-12', goalMin: 30, ...extra,
+});
+
+test('BP : budget tenu contrôlé, 50 points', () => {
+  const r = settle({ sec: 300 });
+  assert.equal(r.controlled, true);
+  assert.equal(r.ledger['2026-12-12'].budget, 50);
+});
+
+test('BP : dépassement au-delà de la tolérance non contrôlé', () => {
+  assert.equal(settle({ sec: 606 }).controlled, false);
+});
+
+test('BP : une extension reste contrôlée sans les 50, deux la rendent non contrôlée', () => {
+  const once = settle({ extensions: 1, sec: 600 });
+  assert.equal(once.controlled, true);
+  assert.equal(once.ledger['2026-12-12'].budget, undefined);
+  assert.equal(once.ledger['2026-12-12'].spontaneous, 20);
+  assert.equal(settle({ extensions: 2, sec: 900 }).controlled, false);
+});
+
+test('BP : sans limite, sans budget ou objectif dépassé, aucun point et acquis intacts', () => {
+  const ledger = { '2026-12-12': { stop: 20 } };
+  const over = { sec: 1801 };
+  for (const [patch, extra] of [
+    [{ unlimited: true }, {}],
+    [{ budget: 0 }, {}],
+    [{}, { days: { '2026-12-12': over } }],
+    [{}, { endDay: '2026-12-13', days: { '2026-12-13': over } }], // session à cheval sur 4 h
+  ]) {
+    const r = settle(patch, { ledger, ...extra });
+    assert.equal(r.controlled, false);
+    assert.deepEqual(r.ledger, ledger);
+    assert.equal(r.days['2026-12-12'].sessions, 1);
+    assert.equal(r.days['2026-12-12'].controlled, 0);
+  }
+});
+
+test('BP : spontané plafonné à cinq, la sixième session garde les 50', () => {
+  let ledger = {};
+  for (let i = 0; i < 6; i++) ledger = settle({ prompted: false }, { ledger }).ledger;
+  assert.equal(ledger['2026-12-12'].spontaneous, 100);
+  assert.equal(ledger['2026-12-12'].budget, 300);
+});
+
+test('BP : prompted empêche le spontané', () => {
+  assert.equal(settle({ prompted: true }).ledger['2026-12-12'].spontaneous, undefined);
+});
+
+test('BP : sessions courtes, anciennes et déjà évaluées sont ignorées', () => {
+  for (const patch of [{ sec: 4 }, { day: undefined }, { settled: true }]) {
+    const r = settle(patch);
+    assert.equal(r.controlled, null);
+    assert.deepEqual(r.ledger, {});
+    assert.deepEqual(r.days, {});
+  }
+});
+
+test('BP : la session évaluée est comptée dans son jour, avec l\'objectif du moment', () => {
+  const days = { '2026-12-12': { sec: 300, sessions: 1, controlled: 0 } };
+  const r = settle({}, { days });
+  assert.deepEqual(
+    [r.days['2026-12-12'].sessions, r.days['2026-12-12'].controlled, r.days['2026-12-12'].goal, r.days['2026-12-12'].sec],
+    [2, 1, 30, 300]);
+  assert.deepEqual(days, { '2026-12-12': { sec: 300, sessions: 1, controlled: 0 } });
+});
+
+test('BP : total de tous les jours', () => {
+  assert.equal(C.totalPoints({}), 0);
+  assert.equal(C.totalPoints({ '2026-12-11': { stop: 20 }, '2026-12-12': { budget: 50, spontaneous: 20 } }), 90);
+});
+
+test('BP : ajout immuable et n nul ou négatif sans effet', () => {
+  const ledger = { '2026-12-12': { stop: 20 } };
+  const out = C.addPoints(ledger, '2026-12-12', 'stop', 5);
+  assert.deepEqual(ledger, { '2026-12-12': { stop: 20 } });
+  assert.equal(out['2026-12-12'].stop, 25);
+  assert.deepEqual(C.addPoints(ledger, '2026-12-12', 'stop', 0), ledger);
+  assert.deepEqual(C.addPoints(ledger, '2026-12-12', 'stop', -2), ledger);
+});
+
 test('sanitizeSettings : bornes, types, valeurs vides', () => {
   const s = C.sanitizeSettings({ breakEvery: '999', dailyGoal: '', readDelay: 'abc', grayAuto: 1, inconnu: 3 });
   assert.equal(s.breakEvery, 240);
