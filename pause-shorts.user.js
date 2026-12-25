@@ -13,13 +13,14 @@
 // @run-at       document-start
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM_addValueChangeListener
 // @grant        GM_registerMenuCommand
 // @homepageURL  https://github.com/Dooc-Nuken/pause-shorts
 // @updateURL    https://raw.githubusercontent.com/Dooc-Nuken/pause-shorts/main/pause-shorts.user.js
 // @downloadURL  https://raw.githubusercontent.com/Dooc-Nuken/pause-shorts/main/pause-shorts.user.js
 // ==/UserScript==
 
-/* global module, GM_getValue, GM_setValue, GM_registerMenuCommand */
+/* global module, GM_getValue, GM_setValue, GM_addValueChangeListener, GM_registerMenuCommand */
 
 (function () {
   'use strict';
@@ -128,7 +129,7 @@
     if (!platform) return false;
     const path = new URL(href).pathname;
     if (platform === 'youtube') return /^\/shorts\/[^/]+/.test(path);
-    if (platform === 'instagram') return true;
+    if (platform === 'instagram') return !/^\/reels\/audio\//.test(path); // la page d'un son est une grille
     return /^\/($|foryou|following|@[^/]+\/video\/)/.test(path); // TikTok : profils et messages n'en ont pas
   }
 
@@ -738,6 +739,7 @@
    * ===================================================================== */
 
   const unsaved = new Set(); // clés dont la dernière écriture a échoué
+  let failedAt = 0;
   let daysUnbacked = false; // copie de secours impossible : on n'écrase pas les jours abîmés
   let daysRepaired = false;
 
@@ -753,9 +755,15 @@
       } catch (e) {
         console.error('[Pause Shorts]', e);
         unsaved.add(key);
+        failedAt = Date.now();
         return false;
       }
       unsaved.delete(key);
+      // Les jours sont enregistrés : les autres onglets peuvent retirer leur alerte.
+      if (key === 'days') {
+        unsaved.clear();
+        store.set('savedAt', Date.now());
+      }
       return true;
     },
   };
@@ -768,15 +776,31 @@
     return dayKey(new Date(), settings().startHour);
   }
 
+  // Vérifier tout l'historique coûte cher : au chargement, puis quand un autre onglet l'a modifié.
+  // Sans écouteur dans l'extension, on vérifie à chaque lecture.
+  const canWatch = typeof GM_addValueChangeListener === 'function';
+  let daysToCheck = true;
+  if (canWatch) {
+    GM_addValueChangeListener('days', (key, before, after, remote) => {
+      if (remote) daysToCheck = true;
+    });
+  }
+
   function days() {
     const raw = store.get('days', {});
+    if (!daysToCheck) return raw;
     const r = repairDays(raw);
-    if (!r.damaged) return raw;
+    if (!r.damaged) {
+      daysUnbacked = false; // un autre onglet a pu les réparer
+      daysToCheck = !canWatch;
+      return raw;
+    }
     // La version abîmée est mise de côté avant d'être remplacée : rien n'est perdu.
     const kept = store.get('daysAbimes', []);
     daysUnbacked = !store.set('daysAbimes', (Array.isArray(kept) ? kept : [kept]).concat([raw]));
     daysRepaired = !daysUnbacked;
     store.set('days', r.days);
+    daysToCheck = !canWatch || daysUnbacked; // copie impossible : on réessaie à la prochaine lecture
     return r.days;
   }
 
@@ -1128,6 +1152,7 @@
   /** Ce qui fausse le compteur, à dire plutôt que d'afficher zéro. */
   function warnings() {
     const list = [];
+    if (unsaved.size && store.get('savedAt', 0) > failedAt) unsaved.clear(); // un autre onglet y est arrivé
     if (noVideoMs >= NO_VIDEO_MS) list.push('⚠ aucune vidéo trouvée : temps non compté');
     if (unsaved.size || daysUnbacked) list.push('⚠ enregistrement impossible');
     if (daysRepaired) list.push('⚠ données abîmées : copie gardée');

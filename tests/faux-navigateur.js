@@ -47,10 +47,20 @@ function world(start, seed = {}) {
   for (const [k, v] of Object.entries(Object.assign({ settings }, seed))) w.data[k] = JSON.stringify(v);
   w.get = (k) => (k in w.data ? JSON.parse(w.data[k]) : undefined);
 
+  /** Écriture dans le stockage commun : les onglets à l'écoute sont prévenus, comme par l'extension. */
+  w.write = (k, v, from) => {
+    w.data[k] = JSON.stringify(v);
+    for (const tab of w.tabs) {
+      if (tab.listeners[k]) tab.listeners[k](k, undefined, w.get(k), tab !== from);
+    }
+  };
+
   w.open = (href) => {
     const u = new URL(href);
     const tab = { videos: [fakeVideo()], visibility: 'visible', ticks: null };
     const events = {};
+    const listeners = {};
+    tab.listeners = listeners;
     const body = element();
     const document = {
       body, head: element(), documentElement: element(),
@@ -72,8 +82,9 @@ function world(start, seed = {}) {
       GM_getValue: (k) => w.get(k),
       GM_setValue: (k, v) => {
         if (w.failWrites) throw new Error('quota');
-        w.data[k] = JSON.stringify(v);
+        w.write(k, v, tab);
       },
+      GM_addValueChangeListener: (k, fn) => { listeners[k] = fn; },
       GM_registerMenuCommand() {},
     };
     vm.runInNewContext(SRC, context);

@@ -78,3 +78,35 @@ for (const [name, bad] of [
     }
   });
 }
+
+test('grille d’un son Instagram (/reels/audio/) : pas d’alerte', () => {
+  const { w, tab } = open('https://www.instagram.com/reels/audio/123456/');
+  tab.videos = [];
+  w.run(60);
+  assert.doesNotMatch(tab.badge(), /non compté/);
+});
+
+test('deux onglets : l’alerte d’enregistrement disparaît quand un autre onglet enregistre', () => {
+  const { w, tab: a } = open('https://www.youtube.com/shorts/a');
+  const b = w.open('https://www.tiktok.com/foryou');
+  b.videos[0].paused = true;
+  w.run(10);
+  w.failWrites = true;
+  w.run(30);
+  assert.match(a.badge(), /enregistrement impossible/);
+  w.failWrites = false;
+  a.videos[0].paused = true;
+  b.videos[0].paused = false;
+  w.run(15);
+  assert.doesNotMatch(a.badge(), /enregistrement impossible/);
+  assert.doesNotMatch(b.badge(), /enregistrement impossible/);
+});
+
+test('jours abîmés par un autre onglet après le chargement : repérés et mis de côté', () => {
+  const { w, tab } = open('https://www.youtube.com/shorts/a');
+  w.run(10);
+  w.write('days', 'abîmé');
+  w.run(10);
+  assert.match(tab.badge(), /données abîmées : copie gardée/);
+  assert.deepEqual(w.get('daysAbimes'), ['abîmé']);
+});
