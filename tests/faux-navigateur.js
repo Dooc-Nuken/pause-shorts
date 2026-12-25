@@ -12,6 +12,7 @@ const SRC = fs.readFileSync(process.env.PS_SOURCE || path.join(__dirname, '..', 
 function element() {
   const listeners = {};
   return {
+    listeners,
     nodeType: 1, style: {}, textContent: '', className: '', isConnected: true, children: [],
     get classList() {
       const list = () => this.className.split(' ').filter(Boolean);
@@ -85,7 +86,7 @@ function world(start, seed = {}) {
         w.write(k, v, tab);
       },
       GM_addValueChangeListener: (k, fn) => { listeners[k] = fn; },
-      GM_registerMenuCommand() {},
+      GM_registerMenuCommand: (label, fn) => { tab.menu = fn; },
     };
     vm.runInNewContext(SRC, context);
     tab.badge = () => {
@@ -93,6 +94,21 @@ function world(start, seed = {}) {
       const badge = host && host.shadow.children.find((e) => e.className && e.className.startsWith('badge'));
       return badge ? badge.textContent : '';
     };
+    const shadow = () => {
+      const host = document.documentElement.children.find((e) => e.shadow);
+      return host && host.shadow;
+    };
+    const textOf = (node) => (typeof node === 'string' ? node
+      : node.children.length ? node.children.map(textOf).join(' ') : node.textContent);
+    const find = (node, label) => {
+      if (!node || typeof node === 'string') return null;
+      if (node.listeners.click && textOf(node) === label) return node;
+      return node.children.map((kid) => find(kid, label)).find(Boolean) || null;
+    };
+    const layerNode = () => shadow().children.find((e) => e.className && e.className.startsWith('layer'));
+    /** Texte de la carte ouverte, et clic sur l'un de ses boutons. */
+    tab.card = () => textOf(layerNode());
+    tab.click = (label) => find(layerNode(), label).listeners.click({ isTrusted: true, target: null });
     tab.go = (next) => {
       const n = new URL(next, context.location.href);
       Object.assign(context.location, { href: n.href, pathname: n.pathname });

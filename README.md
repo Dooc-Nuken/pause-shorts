@@ -26,6 +26,7 @@ Rien n'est envoyé nulle part : toutes les données restent dans le stockage de 
 - **Blocage volontaire** (15 min, 1 h, chrono, jusqu'à une heure, jusqu'à demain, toujours) par appui long de 3 s. Le lever demande une minute d'attente.
 - **Stats** : moyennes 7 et 30 jours, 14 derniers jours, par plateforme, jours sous l'objectif.
 - **BrainPoints** : total et historique des points, grade actuel, meilleur grade et temps jusqu'au prochain palier dans le panneau.
+- **RotPoints et barre intel / rot** : le temps regardé rapporté à une journée de 16 h (2 RP par minute au-delà de l'objectif ou du budget), et deux barres BP / RP (7 derniers jours, depuis l'installation).
 - **Badges** : BrainBadges et RotBadges, avec les conditions à venir et les dates d'obtention.
 - **Masquer** l'onglet et les étagères Shorts (YouTube) et l'onglet Reels (Instagram), en option.
 

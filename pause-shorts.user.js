@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.19.0
+// @version      0.20.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -397,6 +397,66 @@
     }).filter((entry) => entry.total > 0).sort((a, b) => b.day.localeCompare(a.day));
   }
 
+  /* ---------- RotPoints : le temps rapporté à la journée, et ce qui dépasse l'annonce ---------- */
+
+  const AWAKE_MIN = 16 * 60; // journée éveillée
+  const RP_PER_OVER_MIN = 2;
+
+  function clamp(n, lo, hi) {
+    return Math.min(hi, Math.max(lo, n));
+  }
+
+  /**
+   * Note, sur le jour qui vient de recevoir added secondes, celles qui dépassent l'annonce : l'objectif
+   * du jour ou le budget de la session (« Encore 5 min » une fois compris). Une seconde n'est comptée
+   * qu'une fois. rpGoal : l'objectif annoncé ce jour-là. Modifie day.
+   */
+  function countOver(day, added, goalMin, sess) {
+    const beyond = (total, limit) => clamp(total - limit, 0, added);
+    const live = sess && sess.day && !sess.settled && sess.budget > 0;
+    const budgetSec = live ? (sess.budget + 5 * Math.min(1, sess.extensions || 0)) * 60 : Infinity;
+    // Jour entamé avant ce calcul : pour ce qui précède, seul l'objectif est connu.
+    if (!day.rpGoal) day.over = Math.max(0, day.sec - added - goalMin * 60);
+    day.over = (day.over || 0) +
+      Math.max(beyond(day.sec, goalMin * 60), beyond(((sess && sess.sec) || 0) + added, budgetSec));
+    day.rpGoal = goalMin;
+  }
+
+  /** RP d'un jour, non arrondis. goalMin : objectif des jours qui n'ont pas retenu le leur. */
+  function rotOfDay(day, goalMin) {
+    const sec = Number(day.sec) || 0;
+    const goal = Number(day.rpGoal || day.goal) || goalMin;
+    const over = clamp(day.rpGoal ? Number(day.over) || 0 : sec - goal * 60, 0, sec);
+    return (over * RP_PER_OVER_MIN + ((sec - over) * goal) / AWAKE_MIN) / 60;
+  }
+
+  /** RP de chaque jour. Se calcule à partir des jours enregistrés, sans les modifier. */
+  function rotByDay(days, goalMin) {
+    return Object.fromEntries(Object.entries(days).map(([key, day]) => [key, rotOfDay(day, goalMin)]));
+  }
+
+  /** BP et RP des 7 derniers jours (aujourd'hui compris) et depuis l'installation, en points entiers. */
+  function intelRot(ledger, rot, todayKey) {
+    const from = shiftDay(todayKey, -6);
+    const inWeek = (entries) => Object.fromEntries(Object.entries(entries).filter(([k]) => k >= from && k <= todayKey));
+    const sum = (byDay) => Math.round(Object.values(byDay).reduce((a, n) => a + n, 0));
+    return {
+      week: { bp: totalPoints(inWeek(ledger)), rp: sum(inWeek(rot)) },
+      all: { bp: totalPoints(ledger), rp: sum(rot) },
+    };
+  }
+
+  /** Parts en % d'intel (BP) et de rot (RP), ou null sans aucun point. */
+  function shares({ bp, rp }) {
+    if (bp + rp <= 0) return null;
+    const intel = Math.round((100 * bp) / (bp + rp));
+    return { intel, rot: 100 - intel };
+  }
+
+  function barText(label, share) {
+    return share ? `${label} : ${share.intel} % intel, ${share.rot} % rot.` : `${label} : pas encore de points.`;
+  }
+
   /** Bonus d'une journée finie : 'control', 'free' (aucune vidéo) ou null. L'objectif retenu est celui de ce jour-là. */
   function dayBonus(day, goalMin) {
     const d = Object.assign(emptyDay(), day);
@@ -727,7 +787,7 @@
     return list.length ? `${list.join(',\n')} { display: none !important; }` : '';
   }
 
-  const Core = { expectsVideo, repairDays, watchedStep, MAX_STEP_MS, DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, formatSpan, formatSpanLeft, emptyDay, addSeconds, addPoints, totalPoints, pointsHistory, frenchDay, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, POINT_LABELS, GRADES, newControl, pauseAt, controlTime, gradeCount, gradeOf, gradeView, controlAfterSession, payGrades, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, BADGES, badgeFacts, unlockBadges, badgeList, hourField, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
+  const Core = { countOver, rotOfDay, rotByDay, intelRot, shares, barText, expectsVideo, repairDays, watchedStep, MAX_STEP_MS, DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, formatSpan, formatSpanLeft, emptyDay, addSeconds, addPoints, totalPoints, pointsHistory, frenchDay, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, POINT_LABELS, GRADES, newControl, pauseAt, controlTime, gradeCount, gradeOf, gradeView, controlAfterSession, payGrades, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, BADGES, badgeFacts, unlockBadges, badgeList, hourField, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -934,8 +994,18 @@
     store.set('bp', r.ledger);
   }
 
+  /** Objectif retenu pour les jours d'avant les RP : noté une fois, pour que le passé ne bouge plus. */
+  function firstGoal() {
+    const kept = store.get('rpGoal0', 0);
+    if (kept) return kept;
+    const goal = settings().dailyGoal;
+    store.set('rpGoal0', goal);
+    return goal;
+  }
+
   /** Tout ce qui se gagne avec le temps. L'ordre compte : les points font gagner des badges. */
   function evaluateAll() {
+    firstGoal();
     settleIfOver(Date.now());
     evaluatePastDays();
     checkGrades();
@@ -994,6 +1064,7 @@
     const nextDays = addSeconds(days(), key, pendingPlatform, whole);
     const field = hourField(when);
     if (field) nextDays[key][field] = (nextDays[key][field] || 0) + whole;
+    countOver(nextDays[key], whole, settings().dailyGoal, sess);
     if (!store.set('days', nextDays)) return; // le temps reste en attente
     if (sess.day && !sess.settled) updateSession({ sec: (sess.sec || 0) + whole });
     pending -= whole;
@@ -1077,6 +1148,13 @@
     .badge-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 8px; }
     .badge-card { border: 1px solid rgba(255,255,255,.12); border-radius: 9px; padding: 9px; }
     .badge-card.future { opacity: .7; border-style: dashed; }
+    .split { margin: 10px 0; }
+    .split p { margin: 0 0 5px; }
+    .bar { display: flex; gap: 2px; height: 16px; border-radius: 5px; overflow: hidden; }
+    .intel { background: #f2f2f2; }
+    .rot { background: repeating-linear-gradient(45deg, #ff9f43 0 5px, #8a4b08 5px 8px); }
+    .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+    .legend i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; margin-right: 6px; vertical-align: -2px; }
     .over { background: #1f2430; border: 1px solid rgba(255,255,255,.12); border-radius: 10px; padding: 10px 14px; margin: 12px 0; }
     .over .big { font-size: 17px; font-weight: 650; }
     .opts { display: grid; gap: 6px; margin: 10px 0; }
@@ -1305,14 +1383,40 @@
     return box;
   }
 
-  /** BrainPoints : total, historique par journée, et comment en gagner. */
+  /** Barre intel (blanc, uni) / rot (orange, hachuré) : lisible même sans distinguer les couleurs. */
+  function barNode(label, totals) {
+    const share = shares(totals);
+    const text = barText(label, share);
+    const box = h('div', { class: 'split' }, h('p', {}, text));
+    if (share) {
+      box.append(h('div', { class: 'bar', role: 'img', 'aria-label': text },
+        share.intel ? h('div', { class: 'intel', style: `flex:${share.intel}` }) : null,
+        share.rot ? h('div', { class: 'rot', style: `flex:${share.rot}` }) : null));
+    }
+    return box;
+  }
+
+  function barSection(both) {
+    return h('div', {},
+      barNode('Cette semaine', both.week),
+      barNode("Depuis l'installation", both.all),
+      h('p', { class: 'muted legend' },
+        h('span', {}, h('i', { class: 'intel' }), 'intel (BP), à gauche'),
+        h('span', {}, h('i', { class: 'rot' }), 'rot (RP), à droite')));
+  }
+
+  /** BrainPoints et RotPoints : totaux, barres, historique par journée, et comment en gagner. */
   function pointsTab() {
+    flush();
     const ledger = store.get('bp', {});
     const history = pointsHistory(ledger);
+    const both = intelRot(ledger, rotByDay(days(), firstGoal()), today());
     const box = h('div', {});
     box.append(
-      h('p', { style: 'font-size:30px;font-weight:700;margin:4px 0' }, `${totalPoints(ledger)} BP`),
-      h('p', {}, 'On gagne des points en s\'arrêtant bien. Ils ne baissent jamais.'),
+      h('p', { style: 'font-size:30px;font-weight:700;margin:4px 0' }, `${both.all.bp} BP · ${both.all.rp} RP`),
+      barSection(both),
+      h('p', {}, 'On gagne des BrainPoints (BP) en s\'arrêtant bien. Ils ne baissent jamais.'),
+      h('p', { class: 'muted' }, 'Les RotPoints (RP) suivent le temps regardé, rapporté à une journée de 16 h. Au-delà de ton objectif ou de ton budget : 2 par minute.'),
       h('p', { class: 'muted' }, '« J’arrête là » et « Finalement non » comptent tout de suite. Le budget tenu et l’arrêt spontané, 10 minutes après la dernière vidéo, ou à ta prochaine visite.'),
       gradeSection(),
       h('h3', {}, 'Historique')
