@@ -10,13 +10,16 @@ const vm = require('node:vm');
 const SRC = fs.readFileSync(process.env.PS_SOURCE || path.join(__dirname, '..', 'pause-shorts.user.js'), 'utf8');
 
 function element() {
-  const classes = new Set();
   const listeners = {};
   return {
     nodeType: 1, style: {}, textContent: '', className: '', isConnected: true, children: [],
-    classList: {
-      add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c),
-      toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
+    get classList() {
+      const list = () => this.className.split(' ').filter(Boolean);
+      const set = (c, on) => { this.className = list().filter((x) => x !== c).concat(on ? [c] : []).join(' '); };
+      return {
+        add: (c) => set(c, true), remove: (c) => set(c, false), toggle: (c, on) => set(c, on),
+        contains: (c) => list().includes(c),
+      };
     },
     append(...kids) { this.children.push(...kids); },
     appendChild(kid) { this.children.push(kid); return kid; },

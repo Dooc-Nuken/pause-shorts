@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.18.0
+// @version      0.19.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -122,6 +122,16 @@
     return null;
   }
 
+  /** Page où un lecteur est attendu : sans vidéo trouvée là, c'est que la page a changé. */
+  function expectsVideo(href) {
+    const platform = platformOf(href);
+    if (!platform) return false;
+    const path = new URL(href).pathname;
+    if (platform === 'youtube') return /^\/shorts\/[^/]+/.test(path);
+    if (platform === 'instagram') return true;
+    return /^\/($|foryou|following|@[^/]+\/video\/)/.test(path); // TikTok : profils et messages n'en ont pas
+  }
+
   /** 42 → '42 s' ; 754 → '12 min' ; 3900 → '1 h 05'. */
   function formatDuration(sec) {
     const s = Math.max(0, Math.round(sec || 0));
@@ -133,6 +143,38 @@
 
   function emptyDay() {
     return { sec: 0, byPlatform: {}, videos: 0, opens: 0, continues: 0, stops: 0, sessions: 0, controlled: 0 };
+  }
+
+  function isObject(x) {
+    return Boolean(x) && typeof x === 'object' && !Array.isArray(x);
+  }
+
+  /** Jours lisibles à partir de ce qui est stocké. damaged : quelque chose a dû être écarté ou converti. */
+  function repairDays(raw) {
+    if (!isObject(raw)) return { days: {}, damaged: true };
+    let damaged = false;
+    const days = {};
+    const fix = (obj, field) => {
+      if (field in obj && !Number.isFinite(obj[field])) {
+        obj[field] = Number(obj[field]) || 0;
+        damaged = true;
+      }
+    };
+    for (const [key, value] of Object.entries(raw)) {
+      if (!isObject(value)) {
+        damaged = true;
+        continue;
+      }
+      const day = Object.assign({}, value);
+      for (const field of Object.keys(emptyDay())) if (field !== 'byPlatform') fix(day, field);
+      if ('byPlatform' in day) {
+        if (!isObject(day.byPlatform)) damaged = true;
+        day.byPlatform = Object.assign({}, isObject(day.byPlatform) ? day.byPlatform : {});
+        for (const pf of Object.keys(day.byPlatform)) fix(day.byPlatform, pf);
+      }
+      days[key] = day;
+    }
+    return { days, damaged };
   }
 
   /* ---------- BrainPoints : on gagne en s'arrêtant bien, jamais de points retirés ---------- */
@@ -684,7 +726,7 @@
     return list.length ? `${list.join(',\n')} { display: none !important; }` : '';
   }
 
-  const Core = { watchedStep, MAX_STEP_MS, DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, formatSpan, formatSpanLeft, emptyDay, addSeconds, addPoints, totalPoints, pointsHistory, frenchDay, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, POINT_LABELS, GRADES, newControl, pauseAt, controlTime, gradeCount, gradeOf, gradeView, controlAfterSession, payGrades, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, BADGES, badgeFacts, unlockBadges, badgeList, hourField, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
+  const Core = { expectsVideo, repairDays, watchedStep, MAX_STEP_MS, DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, formatSpan, formatSpanLeft, emptyDay, addSeconds, addPoints, totalPoints, pointsHistory, frenchDay, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, POINT_LABELS, GRADES, newControl, pauseAt, controlTime, gradeCount, gradeOf, gradeView, controlAfterSession, payGrades, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, BADGES, badgeFacts, unlockBadges, badgeList, hourField, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -695,13 +737,26 @@
    * Navigateur : stockage, suivi du temps, interface.
    * ===================================================================== */
 
+  const unsaved = new Set(); // clés dont la dernière écriture a échoué
+  let daysUnbacked = false; // copie de secours impossible : on n'écrase pas les jours abîmés
+  let daysRepaired = false;
+
   const store = {
     get(key, fallback) {
       const v = GM_getValue(key);
       return v === undefined ? fallback : v;
     },
     set(key, value) {
-      GM_setValue(key, value);
+      if (key === 'days' && daysUnbacked) return false;
+      try {
+        GM_setValue(key, value);
+      } catch (e) {
+        console.error('[Pause Shorts]', e);
+        unsaved.add(key);
+        return false;
+      }
+      unsaved.delete(key);
+      return true;
     },
   };
 
@@ -714,7 +769,15 @@
   }
 
   function days() {
-    return store.get('days', {});
+    const raw = store.get('days', {});
+    const r = repairDays(raw);
+    if (!r.damaged) return raw;
+    // La version abîmée est mise de côté avant d'être remplacée : rien n'est perdu.
+    const kept = store.get('daysAbimes', []);
+    daysUnbacked = !store.set('daysAbimes', (Array.isArray(kept) ? kept : [kept]).concat([raw]));
+    daysRepaired = !daysUnbacked;
+    store.set('days', r.days);
+    return r.days;
   }
 
   function todayData() {
@@ -876,7 +939,9 @@
 
   /** Repère le passage à la vidéo suivante (ou une boucle) : c'est une « fin de vidéo ». */
   function watchVideo(platform, v) {
-    const key = platform === 'tiktok' ? `${location.pathname}|${v.currentSrc}` : location.pathname;
+    // Instagram peut changer de Reel sans changer d'adresse : la source de la vidéo fait foi.
+    const key = platform === 'tiktok' ? `${location.pathname}|${v.currentSrc}`
+      : (platform === 'instagram' && v.currentSrc) || location.pathname;
     if (key !== currentKey) {
       const hadOne = currentKey !== null;
       currentKey = key;
@@ -900,13 +965,13 @@
     const whole = Math.floor(pending + 1e-6); // le stockage reste en secondes entières, le reste attend
     if (!whole) return;
     const sess = session();
-    if (sess.day && !sess.settled) updateSession({ sec: (sess.sec || 0) + whole });
     const when = new Date(pendingAt);
     const key = dayKey(when, settings().startHour);
     const nextDays = addSeconds(days(), key, pendingPlatform, whole);
     const field = hourField(when);
     if (field) nextDays[key][field] = (nextDays[key][field] || 0) + whole;
-    store.set('days', nextDays);
+    if (!store.set('days', nextDays)) return; // le temps reste en attente
+    if (sess.day && !sess.settled) updateSession({ sec: (sess.sec || 0) + whole });
     pending -= whole;
   }
 
@@ -1049,12 +1114,32 @@
     return layer && !layer.classList.contains('hidden');
   }
 
+  const NO_VIDEO_MS = 20e3; // le temps qu'une page lente charge son lecteur
+  let noVideoMs = 0;
+
+  function visibleVideo() {
+    return [...document.querySelectorAll('video')].some((v) => {
+      const r = v.getBoundingClientRect();
+      return r.right > 0 && r.bottom > 0 && r.left < window.innerWidth && r.top < window.innerHeight &&
+        r.right > r.left && r.bottom > r.top;
+    });
+  }
+
+  /** Ce qui fausse le compteur, à dire plutôt que d'afficher zéro. */
+  function warnings() {
+    const list = [];
+    if (noVideoMs >= NO_VIDEO_MS) list.push('⚠ aucune vidéo trouvée : temps non compté');
+    if (unsaved.size || daysUnbacked) list.push('⚠ enregistrement impossible');
+    if (daysRepaired) list.push('⚠ données abîmées : copie gardée');
+    return list;
+  }
+
   function renderBadge(platform) {
     if (!badge) return;
     badge.classList.toggle('hidden', !platform);
     if (!platform) return;
     const d = todayData();
-    const parts = [`⏱ ${formatDuration(d.sec + pending)} aujourd'hui`];
+    const parts = [...warnings(), `⏱ ${formatDuration(d.sec + pending)} aujourd'hui`];
     if (d.videos) parts.push(`vidéo n° ${d.videos}`);
     if (d.opens) parts.push(`${ordinal(d.opens)} ouverture`);
     const sess = session();
@@ -1871,6 +1956,8 @@
       flush();
       if (visible) evaluateAll(); // un seul onglet évalue : pas de points en double
     }
+    const lost = !v && visible && expectsVideo(location.href) && !isBlocked() && !layerOpen() && !visibleVideo();
+    noVideoMs = lost ? noVideoMs + Math.min(MAX_STEP_MS, Math.max(0, now - prevTick)) : 0;
     emit('tick', platform, Boolean(v));
     renderBadge(platform);
   }
