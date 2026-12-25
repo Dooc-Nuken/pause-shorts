@@ -10,13 +10,16 @@ const vm = require('node:vm');
 const SRC = fs.readFileSync(process.env.PS_SOURCE || path.join(__dirname, '..', 'pause-shorts.user.js'), 'utf8');
 
 function element() {
-  const classes = new Set();
   const listeners = {};
   return {
     nodeType: 1, style: {}, textContent: '', className: '', isConnected: true, children: [],
-    classList: {
-      add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c),
-      toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
+    get classList() {
+      const list = () => this.className.split(' ').filter(Boolean);
+      const set = (c, on) => { this.className = list().filter((x) => x !== c).concat(on ? [c] : []).join(' '); };
+      return {
+        add: (c) => set(c, true), remove: (c) => set(c, false), toggle: (c, on) => set(c, on),
+        contains: (c) => list().includes(c),
+      };
     },
     append(...kids) { this.children.push(...kids); },
     appendChild(kid) { this.children.push(kid); return kid; },
@@ -44,10 +47,20 @@ function world(start, seed = {}) {
   for (const [k, v] of Object.entries(Object.assign({ settings }, seed))) w.data[k] = JSON.stringify(v);
   w.get = (k) => (k in w.data ? JSON.parse(w.data[k]) : undefined);
 
+  /** Écriture dans le stockage commun : les onglets à l'écoute sont prévenus, comme par l'extension. */
+  w.write = (k, v, from) => {
+    w.data[k] = JSON.stringify(v);
+    for (const tab of w.tabs) {
+      if (tab.listeners[k]) tab.listeners[k](k, undefined, w.get(k), tab !== from);
+    }
+  };
+
   w.open = (href) => {
     const u = new URL(href);
     const tab = { videos: [fakeVideo()], visibility: 'visible', ticks: null };
     const events = {};
+    const listeners = {};
+    tab.listeners = listeners;
     const body = element();
     const document = {
       body, head: element(), documentElement: element(),
@@ -69,8 +82,9 @@ function world(start, seed = {}) {
       GM_getValue: (k) => w.get(k),
       GM_setValue: (k, v) => {
         if (w.failWrites) throw new Error('quota');
-        w.data[k] = JSON.stringify(v);
+        w.write(k, v, tab);
       },
+      GM_addValueChangeListener: (k, fn) => { listeners[k] = fn; },
       GM_registerMenuCommand() {},
     };
     vm.runInNewContext(SRC, context);
