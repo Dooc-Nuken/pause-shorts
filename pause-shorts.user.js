@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.20.0
+// @version      0.21.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -55,6 +55,7 @@
       "M'étirer",
     ],
     startHour: 4, // la journée commence à 4 h : 1 h du matin compte pour la veille
+    rpRate: 1, // BP dépensés pour effacer 1 RP
   };
 
   /** Bornes des réglages numériques [min, max]. */
@@ -65,6 +66,7 @@
     grayAfter: [1, 50],
     entryBreath: [0, 30],
     startHour: [0, 12],
+    rpRate: [1, 100],
   };
 
   /** Réglages valides à partir de n'importe quoi : valeurs bornées, inconnues ignorées. */
@@ -435,6 +437,36 @@
     return Object.fromEntries(Object.entries(days).map(([key, day]) => [key, rotOfDay(day, goalMin)]));
   }
 
+  /** RP qui restent, jour par jour, après les effacements. */
+  function rotLeft(rot, erased) {
+    return Object.fromEntries(Object.entries(rot)
+      .map(([day, n]) => [day, Math.max(0, n - (Number((erased || {})[day]) || 0))]));
+  }
+
+  /** Solde de BP : ceux gagnés moins ceux dépensés. Le total gagné, lui, ne baisse jamais. */
+  function bpBalance(ledger, rebuy) {
+    return Math.max(0, totalPoints(ledger) - (Number(rebuy && rebuy.spent) || 0));
+  }
+
+  /**
+   * Efface amount RP contre amount × rate BP, des jours les plus récents aux plus anciens.
+   * Retourne le nouvel état des rachats, ou null si rien ne doit changer.
+   */
+  function eraseRot({ ledger, rot, rebuy, amount, rate }) {
+    const erased = Object.assign({}, rebuy && rebuy.erased);
+    const left = rotLeft(rot, erased);
+    const total = Math.round(Object.values(left).reduce((a, n) => a + n, 0));
+    if (!Number.isInteger(amount) || amount < 1 || amount > total || amount * rate > bpBalance(ledger, rebuy)) return null;
+    let todo = amount;
+    for (const day of Object.keys(left).sort().reverse()) {
+      const n = Math.min(todo, left[day]);
+      if (n <= 0) continue;
+      erased[day] = (Number(erased[day]) || 0) + n;
+      todo -= n;
+    }
+    return { spent: (Number(rebuy && rebuy.spent) || 0) + amount * rate, erased };
+  }
+
   /** BP et RP des 7 derniers jours (aujourd'hui compris) et depuis l'installation, en points entiers. */
   function intelRot(ledger, rot, todayKey) {
     const from = shiftDay(todayKey, -6);
@@ -787,7 +819,7 @@
     return list.length ? `${list.join(',\n')} { display: none !important; }` : '';
   }
 
-  const Core = { countOver, rotOfDay, rotByDay, intelRot, shares, barText, expectsVideo, repairDays, watchedStep, MAX_STEP_MS, DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, formatSpan, formatSpanLeft, emptyDay, addSeconds, addPoints, totalPoints, pointsHistory, frenchDay, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, POINT_LABELS, GRADES, newControl, pauseAt, controlTime, gradeCount, gradeOf, gradeView, controlAfterSession, payGrades, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, BADGES, badgeFacts, unlockBadges, badgeList, hourField, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
+  const Core = { rotLeft, bpBalance, eraseRot, countOver, rotOfDay, rotByDay, intelRot, shares, barText, expectsVideo, repairDays, watchedStep, MAX_STEP_MS, DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, formatSpan, formatSpanLeft, emptyDay, addSeconds, addPoints, totalPoints, pointsHistory, frenchDay, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, POINT_LABELS, GRADES, newControl, pauseAt, controlTime, gradeCount, gradeOf, gradeView, controlAfterSession, payGrades, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, BADGES, badgeFacts, unlockBadges, badgeList, hourField, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -1155,6 +1187,8 @@
     .rot { background: repeating-linear-gradient(45deg, #ff9f43 0 5px, #8a4b08 5px 8px); }
     .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; }
     .legend i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; margin-right: 6px; vertical-align: -2px; }
+    .erase { margin: 10px 0; }
+    .erase summary { cursor: pointer; }
     .over { background: #1f2430; border: 1px solid rgba(255,255,255,.12); border-radius: 10px; padding: 10px 14px; margin: 12px 0; }
     .over .big { font-size: 17px; font-weight: 650; }
     .opts { display: grid; gap: 6px; margin: 10px 0; }
@@ -1270,6 +1304,7 @@
     ['hideEntrances', 'Masquer onglets et étagères Shorts / Reels'],
     ['h', 'Divers'],
     ['startHour', 'Ma journée commence à (heure)'],
+    ['rpRate', 'Effacer du rot : BP pour 1 RP'],
   ];
 
   function settingsTab() {
@@ -1405,16 +1440,49 @@
         h('span', {}, h('i', { class: 'rot' }), 'rot (RP), à droite')));
   }
 
+  /** Dépenser des BP pour effacer des RP : replié, et seulement par appui long. */
+  function eraseSection(totals) {
+    const { rpRate } = settings();
+    const balance = bpBalance(store.get('bp', {}), store.get('rebuy', null));
+    const max = Math.min(totals.rp, Math.floor(balance / rpRate));
+    const box = h('details', { class: 'erase' },
+      h('summary', {}, 'Effacer du rot'),
+      h('p', {}, `BP gagnés : ${totals.bp} (ne baisse jamais) · solde à dépenser : ${balance} BP`));
+    if (max < 1) {
+      box.append(h('p', { class: 'muted' }, totals.rp < 1 ? 'Aucun RP à effacer.' : `Il faut ${rpRate} BP pour effacer 1 RP.`));
+      return box;
+    }
+    const input = h('input', { type: 'number', min: 1, max, step: 1, placeholder: `1 à ${max}` });
+    const note = h('p', { class: 'muted', role: 'status' }, `Taux : ${rpRate} BP pour 1 RP. Tes badges et grades restent.`);
+    const confirm = () => {
+      flush();
+      const rebuy = eraseRot({
+        ledger: store.get('bp', {}), rot: rotByDay(days(), firstGoal()), rebuy: store.get('rebuy', null),
+        amount: Number(input.value), rate: settings().rpRate,
+      });
+      if (!rebuy) note.textContent = `Rien n’a changé : choisis un nombre de 1 à ${max}.`;
+      else if (!store.set('rebuy', rebuy)) note.textContent = 'Rien n’a changé : enregistrement impossible.';
+      else openPanel('points');
+    };
+    box.append(
+      h('label', { class: 'field' }, h('span', {}, 'RP à effacer'), input),
+      holdButton('Maintenir 3 secondes pour effacer', confirm),
+      note);
+    return box;
+  }
+
   /** BrainPoints et RotPoints : totaux, barres, historique par journée, et comment en gagner. */
   function pointsTab() {
     flush();
     const ledger = store.get('bp', {});
     const history = pointsHistory(ledger);
-    const both = intelRot(ledger, rotByDay(days(), firstGoal()), today());
+    const rot = rotLeft(rotByDay(days(), firstGoal()), (store.get('rebuy', null) || {}).erased);
+    const both = intelRot(ledger, rot, today());
     const box = h('div', {});
     box.append(
       h('p', { style: 'font-size:30px;font-weight:700;margin:4px 0' }, `${both.all.bp} BP · ${both.all.rp} RP`),
       barSection(both),
+      eraseSection(both.all),
       h('p', {}, 'On gagne des BrainPoints (BP) en s\'arrêtant bien. Ils ne baissent jamais.'),
       h('p', { class: 'muted' }, 'Les RotPoints (RP) suivent le temps regardé, rapporté à une journée de 16 h. Au-delà de ton objectif ou de ton budget : 2 par minute.'),
       h('p', { class: 'muted' }, '« J’arrête là » et « Finalement non » comptent tout de suite. Le budget tenu et l’arrêt spontané, 10 minutes après la dernière vidéo, ou à ta prochaine visite.'),

@@ -548,6 +548,46 @@ async function shot(page, name) {
     await page.context().close();
   }
 
+  // 13. Effacer du rot : rien sans geste, puis appui long au clavier, à 100 % et 150 %.
+  for (const [zoom, viewport] of [[1, { width: 1000, height: 780 }], [1.5, { width: 667, height: 520 }]]) {
+    const yesterday = dayKey(new Date(Date.now() - 86400e3));
+    const page = await newPage(browser, {
+      lastSeen: recent,
+      settings: { entryScreen: false, dailyGoal: 30 },
+      bp: { [yesterday]: { stop: 70 } },
+      days: { [yesterday]: { sec: 2670, goal: 30, videos: 1 } },
+      bpDay: yesterday,
+    }, { viewport, deviceScaleFactor: zoom });
+    await page.waitForTimeout(1200);
+    await page.locator('pause-shorts').locator('.badge').click();
+    await clickText(page, 'Points');
+    const open = page.locator('pause-shorts').locator('.erase summary');
+    await open.focus();
+    await page.keyboard.press('Enter');
+    await page.locator('pause-shorts').locator('.erase input').fill('10');
+    const hold = page.locator('pause-shorts').locator('.erase button.hold');
+    const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('gm:rebuy') || 'null'));
+    await hold.evaluate((b) => {
+      b.click();
+      b.dispatchEvent(new PointerEvent('pointerdown'));
+      b.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    });
+    await page.waitForTimeout(3300);
+    check(`aucun effacement sans geste (${zoom * 100} %)`, (await saved()) === null, await saved());
+    await hold.scrollIntoViewIfNeeded();
+    await shot(page, `11-effacer-${zoom * 100}`);
+    await hold.focus();
+    await page.keyboard.down('Enter');
+    await page.waitForTimeout(3300);
+    await page.keyboard.up('Enter');
+    await page.waitForTimeout(300);
+    const u = await ui(page);
+    const rebuy = await saved();
+    check(`appui long au clavier : 10 RP contre 10 BP (${zoom * 100} %)`, rebuy?.spent === 10 && /70 BP · 20 RP/.test(u.card || ''), { u, rebuy });
+    check('aucune erreur JS (effacement)', page.errors.length === 0, page.errors);
+    await page.context().close();
+  }
+
   await browser.close();
   for (const r of results) console.log(r.join(''));
   const ko = results.filter((r) => r[0].startsWith('KO')).length;
