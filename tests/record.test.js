@@ -20,6 +20,7 @@ function panel(seed) {
 test('nouveau record : le compagnon choisi le fête, une seule fois', () => {
   const { tab } = panel({ settings: { companion: 'glitch' }, control: control(2) });
   assert.match(tab.card(), /Glitch fait la fête : nouveau record, « Scroll \? Connais pas »/);
+  tab.click('✕');
   tab.menu();
   assert.doesNotMatch(tab.card(), /nouveau record/);
 });
@@ -38,6 +39,7 @@ test('session non contrôlée finie : le record enregistré est rappelé, sans r
   const { tab } = panel({ control: control(8), session, lastSeen: end });
   assert.match(tab.card(), /Ton record reste : Lune de miel avec le réel\. Le compteur repart, c'est tout\./);
   assert.doesNotMatch(tab.card(), /fait la fête/);
+  tab.click('✕');
   tab.menu();
   assert.doesNotMatch(tab.card(), /Ton record reste/);
 });
@@ -54,4 +56,22 @@ test('compagnon : Moni par défaut, valeur inconnue écartée', () => {
   assert.equal(C.sanitizeSettings({}).companion, 'moni');
   assert.equal(C.sanitizeSettings({ companion: 'glitch' }).companion, 'glitch');
   for (const bad of ['toString', 'x', '']) assert.equal(C.sanitizeSettings({ companion: bad }).companion, 'moni', bad);
+});
+
+test('record plus haut que la reprise en attente : le record seul', () => {
+  const { tab } = panel({ control: control(8), record: 8, resume: 3 });
+  assert.match(tab.card(), /nouveau record, « Lune de miel avec le réel »/);
+  assert.doesNotMatch(tab.card(), /Ton record reste/);
+});
+
+test('les messages de grade restent d’un onglet à l’autre, jusqu’à la fermeture du panneau', () => {
+  const { tab } = panel({ control: control(8), record: 8, resume: 8 });
+  for (const label of ['Points', 'Badges', 'Réglages', 'Stats']) {
+    tab.click(label);
+    assert.match(tab.card(), /nouveau record/, label);
+    assert.match(tab.card(), /Ton record reste/, label);
+  }
+  tab.click('✕');
+  tab.menu();
+  assert.doesNotMatch(tab.card(), /nouveau record|Ton record reste/);
 });

@@ -22,12 +22,43 @@ test('RP : une minute au-delà du budget et de l’objectif n’est comptée qu�
   const day = (sec) => ({ sec, rpGoal: 30, over: 0 });
   const over = (d, added, goal, s) => (C.countOver(d, added, goal, s), d.over);
   assert.equal(over(day(100), 5, 30, sess({ sec: 95 })), 0);
-  assert.equal(over(day(303), 5, 30, sess({ sec: 298 })), 3); // à cheval sur la fin du budget
-  assert.equal(over(day(2000), 5, 30, sess({ sec: 1995 })), 5); // les deux : 5 s, pas 10
-  assert.equal(over(day(600), 5, 30, sess({ sec: 595, extensions: 1 })), 0); // « Encore 5 min » fait partie de l'annonce
+  assert.equal(over(day(303), 5, 30, sess({ sec: 298 })), 0); // budget passé, rappel pas encore montré
+  assert.equal(over(day(303), 5, 30, sess({ sec: 298, budgetNoticed: true })), 5);
+  assert.equal(over(day(2000), 5, 30, sess({ sec: 1995, budgetNoticed: true })), 5); // les deux : 5 s, pas 10
+  assert.equal(over(day(900), 5, 30, sess({ sec: 895, extensions: 1 })), 0); // « Encore 5 min » fait partie de l'annonce
+  assert.equal(over(day(900), 5, 30, sess({ sec: 895, extensions: 1, budgetNoticed: true })), 5);
   assert.equal(over(day(900), 5, 30, sess({ sec: 895, extensions: 2 })), 5);
-  assert.equal(over(day(900), 5, 30, sess({ sec: 895, budget: 0 })), 0); // sans budget : l'objectif seul
-  assert.equal(over(day(900), 5, 30, sess({ sec: 895, settled: true })), 0);
+  assert.equal(over(day(900), 5, 30, sess({ sec: 895, unlimited: true })), 5);
+  assert.equal(over(day(900), 5, 30, sess({ sec: 895, budget: 0, budgetNoticed: true })), 0); // sans budget : l'objectif seul
+  assert.equal(over(day(900), 5, 30, sess({ sec: 895, settled: true, budgetNoticed: true })), 0);
+});
+
+test('RP : budget 2 min, « Encore 5 min » cliqué à 3:00, rien avant le rappel suivant', () => {
+  const w = world(new Date(2026, 11, 25, 12), {
+    settings: { entryScreen: false, dailyGoal: 600, breakEvery: 240 },
+    lastSeen: new Date(2026, 11, 25, 12).getTime(),
+    session: { start: 1, day: '2026-12-25', sec: 0, budget: 2, budgetMin: 2, budgetFrom: 0, extensions: 0, unlimited: false, prompted: false, settled: false, videos: 0 },
+  });
+  const tab = w.open(YT);
+  const over = () => (w.get('days')['2026-12-25'].over || 0);
+  const nextVideo = () => { tab.go('/shorts/' + w.now); w.run(1); };
+  w.run(180); // budget passé à 2:00, la vidéo en cours va jusqu'à 3:00
+  assert.equal(over(), 0);
+  nextVideo();
+  assert.match(tab.card(), /Tes 2 minutes sont passées/);
+  assert.equal(over(), 0);
+  tab.click('Encore 5 min');
+  tab.videos[0].paused = false;
+  w.run(330); // 8:30 et plus : au-delà des 5 minutes, le rappel attend la fin de la vidéo
+  assert.equal(over(), 0);
+  nextVideo();
+  assert.match(tab.card(), /Tes 5 minutes sont passées/);
+  assert.equal(over(), 0);
+  tab.click('Continuer sans limite');
+  tab.videos[0].paused = false;
+  w.run(60);
+  w.counted();
+  assert.ok(over() >= 55 && over() <= 61, String(over()));
 });
 
 test('RP : un jour entamé avant la mise à jour garde son dépassement d’objectif', () => {

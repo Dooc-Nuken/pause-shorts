@@ -415,17 +415,17 @@
 
   /**
    * Note, sur le jour qui vient de recevoir added secondes, celles qui dépassent l'annonce : l'objectif
-   * du jour ou le budget de la session (« Encore 5 min » une fois compris). Une seconde n'est comptée
-   * qu'une fois. rpGoal : l'objectif annoncé ce jour-là. Modifie day.
+   * du jour ou le budget de la session. Une seconde n'est comptée qu'une fois. rpGoal : l'objectif
+   * annoncé ce jour-là. Modifie day.
+   * Budget : rien avant que le rappel ait été montré. Le premier « Encore 5 min » (compté à partir du
+   * clic) fait partie de l'annonce, jusqu'au rappel suivant.
    */
   function countOver(day, added, goalMin, sess) {
-    const beyond = (total, limit) => clamp(total - limit, 0, added);
     const live = sess && sess.day && !sess.settled && sess.budget > 0;
-    const budgetSec = live ? (sess.budget + 5 * Math.min(1, sess.extensions || 0)) * 60 : Infinity;
+    const warned = live && Boolean(sess.budgetNoticed || sess.unlimited || sess.extensions >= 2);
     // Jour entamé avant ce calcul : pour ce qui précède, seul l'objectif est connu.
     if (!day.rpGoal) day.over = Math.max(0, day.sec - added - goalMin * 60);
-    day.over = (day.over || 0) +
-      Math.max(beyond(day.sec, goalMin * 60), beyond(((sess && sess.sec) || 0) + added, budgetSec));
+    day.over = (day.over || 0) + (warned ? added : clamp(day.sec - goalMin * 60, 0, added));
     day.rpGoal = goalMin;
   }
 
@@ -1028,13 +1028,25 @@
     if (after.best > before.best) store.set('record', after.best);
   }
 
-  /** Fête d'un record et message de reprise, montrés une seule fois, jamais pendant une vidéo. */
-  function takeGradeNews() {
-    const record = gradeOf(store.get('record', 0));
-    const resume = gradeOf(store.get('resume', 0));
+  /**
+   * Fête d'un record et message de reprise, montrés une seule fois, jamais pendant une vidéo.
+   * kept : ce que la carte montre déjà, à garder quand elle se redessine.
+   */
+  function takeGradeNews(kept) {
+    const stored = { record: store.get('record', 0), resume: store.get('resume', 0) };
+    if (stored.record) store.set('record', 0);
+    if (stored.resume) store.set('resume', 0);
+    return {
+      record: Math.max(stored.record, (kept && kept.record) || 0),
+      resume: stored.resume || (kept && kept.resume) || 0,
+    };
+  }
+
+  function gradeNewsNode(news) {
+    const record = gradeOf(news.record);
+    // Une reprise d'avant ce record citerait un grade plus bas : le record seul suffit.
+    const resume = news.resume >= news.record ? gradeOf(news.resume) : null;
     if (!record && !resume) return null;
-    if (record) store.set('record', 0);
-    if (resume) store.set('resume', 0);
     const { name, face } = COMPANIONS[settings().companion];
     return h('div', { class: 'over', role: 'status' },
       record ? h('p', {}, h('span', { class: 'party', 'aria-hidden': 'true' }, face),
@@ -1475,14 +1487,28 @@
         h('span', {}, h('i', { class: 'rot' }), 'rot (RP), à droite')));
   }
 
+  let erasedNote = ''; // à dire une fois, dans la section restée ouverte
+
   /** Dépenser des BP pour effacer des RP : replié, et seulement par appui long. */
   function eraseSection(totals) {
     const { rpRate } = settings();
     const balance = bpBalance(store.get('bp', {}), store.get('rebuy', null));
     const max = Math.min(totals.rp, Math.floor(balance / rpRate));
-    const box = h('details', { class: 'erase' },
+    const done = erasedNote;
+    erasedNote = '';
+    const status = h('p', { role: 'status' });
+    const box = h('details', { class: 'erase', open: Boolean(done) },
       h('summary', {}, 'Effacer du rot'),
-      h('p', {}, `BP gagnés : ${totals.bp} (ne baisse jamais) · solde à dépenser : ${balance} BP`));
+      h('p', {}, `BP gagnés : ${totals.bp} (ne baisse jamais) · solde à dépenser : ${balance} BP`),
+      status);
+    if (done) {
+      // Une fois la carte affichée : le texte est annoncé aux lecteurs d'écran, le focus revient.
+      setTimeout(() => {
+        status.textContent = done;
+        const target = box.querySelector('button.hold') || box.querySelector('summary');
+        if (target) target.focus();
+      }, 50);
+    }
     if (max < 1) {
       box.append(h('p', { class: 'muted' }, totals.rp < 1 ? 'Aucun RP à effacer.' : `Il faut ${rpRate} BP pour effacer 1 RP.`));
       return box;
@@ -1497,7 +1523,11 @@
       });
       if (!rebuy) note.textContent = `Rien n’a changé : choisis un nombre de 1 à ${max}.`;
       else if (!store.set('rebuy', rebuy)) note.textContent = 'Rien n’a changé : enregistrement impossible.';
-      else openPanel('points');
+      else {
+        const amount = Number(input.value);
+        erasedNote = `${amount} RP effacé${amount > 1 ? 's' : ''}, il te reste ${bpBalance(store.get('bp', {}), rebuy)} BP à dépenser.`;
+        openPanel('points');
+      }
     };
     box.append(
       h('label', { class: 'field' }, h('span', {}, 'RP à effacer'), input),
@@ -1519,7 +1549,7 @@
       barSection(both),
       eraseSection(both.all),
       h('p', {}, 'On gagne des BrainPoints (BP) en s\'arrêtant bien. Ils ne baissent jamais.'),
-      h('p', { class: 'muted' }, 'Les RotPoints (RP) suivent le temps regardé, rapporté à une journée de 16 h. Au-delà de ton objectif ou de ton budget : 2 par minute.'),
+      h('p', { class: 'muted' }, 'Les RotPoints (RP) suivent le temps regardé, rapporté à une journée de 16 h. Au-delà de ton objectif, ou de ton budget une fois le rappel montré : 2 par minute.'),
       h('p', { class: 'muted' }, '« J’arrête là » et « Finalement non » comptent tout de suite. Le budget tenu et l’arrêt spontané, 10 minutes après la dernière vidéo, ou à ta prochaine visite.'),
       gradeSection(),
       h('h3', {}, 'Historique')
@@ -1567,12 +1597,16 @@
 
   const TABS = [['stats', 'Stats', statsTab], ['points', 'Points', pointsTab], ['badges', 'Badges', badgesTab], ['settings', 'Réglages', settingsTab]];
 
+  let panelNews = null; // reste affiché d'un onglet à l'autre, jusqu'à la fermeture du panneau
+
   function openPanel(tabId) {
+    const redraw = layerOpen() && layer.children[0] && layer.children[0].className === 'card panel';
     evaluateAll();
+    panelNews = takeGradeNews(redraw ? panelNews : null);
     const id = tabId || TABS[0][0];
     const tab = TABS.find((t) => t[0] === id) || TABS[0];
-    const card = h('div', { class: 'card' },
-      takeGradeNews(),
+    const card = h('div', { class: 'card panel' },
+      gradeNewsNode(panelNews),
       takeBadgeAnnouncement(),
       h('div', { class: 'head' },
         h('h2', {}, 'Pause Shorts'),
@@ -1672,7 +1706,7 @@
     const ctx = { s, d, count: b.count, accent, continueBtn, finish };
 
     const card = h('div', { class: 'card', style: `--accent:${accent}` },
-      takeGradeNews(),
+      gradeNewsNode(takeGradeNews()),
       badgeAnnouncement,
       h('h2', {}, "Point d'arrêt"),
       h('p', {}, h('strong', {}, formatDuration(d.sec)), ` de vidéos courtes aujourd'hui · ${d.videos} vidéos`),
@@ -1848,7 +1882,7 @@
       raf = requestAnimationFrame(step);
     };
     const begin = (e) => {
-      if (!e.isTrusted || start) return;
+      if (!e.isTrusted || e.repeat || start) return; // une touche restée enfoncée ne recommence pas
       e.preventDefault();
       start = performance.now();
       raf = requestAnimationFrame(step);
@@ -2047,7 +2081,7 @@
       go.classList.remove('hidden');
     };
     showLayer(h('div', { class: 'card', style: `--accent:${pick(ACCENTS, today(), todayData().opens)}` },
-      takeGradeNews(),
+      gradeNewsNode(takeGradeNews()),
       h('h2', {}, 'Un instant avant de commencer'),
       breath,
       questions,
@@ -2083,6 +2117,7 @@
 
   function showBudgetEnd() {
     budgetArmed = false;
+    flush(); // ce qui a été regardé avant le rappel ne compte pas en dépassement
     const sess = session();
     updateSession({ budgetNoticed: true, prompted: true });
     pauseVideos();

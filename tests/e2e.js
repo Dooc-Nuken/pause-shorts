@@ -584,6 +584,16 @@ async function shot(page, name) {
     const u = await ui(page);
     const rebuy = await saved();
     check(`appui long au clavier : 10 RP contre 10 BP (${zoom * 100} %)`, rebuy?.spent === 10 && /70 BP · 20 RP/.test(u.card || ''), { u, rebuy });
+    const after = await page.locator('pause-shorts').evaluate((host) => {
+      const r = host.shadowRoot;
+      return { open: r.querySelector('.erase').open, said: r.querySelector('.erase [role=status]').textContent, focus: r.activeElement && r.activeElement.className };
+    });
+    check(`effacement confirmé, section ouverte, focus sur le bouton (${zoom * 100} %)`,
+      after.open && after.said === '10 RP effacés, il te reste 60 BP à dépenser.' && after.focus === 'hold', after);
+    await shot(page, `11-efface-${zoom * 100}`);
+    await page.keyboard.press('Escape');
+    const closed = await ui(page);
+    check(`Échap ferme encore le panneau (${zoom * 100} %)`, closed.card === null, closed);
     check('aucune erreur JS (effacement)', page.errors.length === 0, page.errors);
     await page.context().close();
   }
