@@ -584,7 +584,51 @@ async function shot(page, name) {
     const u = await ui(page);
     const rebuy = await saved();
     check(`appui long au clavier : 10 RP contre 10 BP (${zoom * 100} %)`, rebuy?.spent === 10 && /70 BP · 20 RP/.test(u.card || ''), { u, rebuy });
+    const after = await page.locator('pause-shorts').evaluate((host) => {
+      const r = host.shadowRoot;
+      return { open: r.querySelector('.erase').open, said: r.querySelector('.erase [role=status]').textContent, focus: r.activeElement && r.activeElement.className };
+    });
+    check(`effacement confirmé, section ouverte, focus sur le bouton (${zoom * 100} %)`,
+      after.open && after.said === '10 RP effacés, il te reste 60 BP à dépenser.' && after.focus === 'hold', after);
+    await shot(page, `11-efface-${zoom * 100}`);
+    // Tout effacer, touche encore tenue après les 3 secondes : la confirmation reste visible.
+    await page.locator('pause-shorts').locator('.erase input').fill('20');
+    await hold.focus();
+    await page.keyboard.down('Enter');
+    await page.waitForTimeout(3300);
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await page.waitForTimeout(200);
+    const all = await page.locator('pause-shorts').evaluate((host) => {
+      const box = host.shadowRoot.querySelector('.erase');
+      return { open: box.open, said: box.querySelector('[role=status]').textContent };
+    });
+    check(`tout effacé, touche encore tenue : confirmation visible (${zoom * 100} %)`,
+      all.open && all.said === '20 RP effacés, il te reste 40 BP à dépenser.', all);
+    await page.keyboard.press('Escape');
+    const closed = await ui(page);
+    check(`Échap ferme encore le panneau (${zoom * 100} %)`, closed.card === null, closed);
     check('aucune erreur JS (effacement)', page.errors.length === 0, page.errors);
+    await page.context().close();
+  }
+
+  // 14. Record fêté et message de reprise à l'écran d'entrée, à 100 % et 150 %.
+  for (const [zoom, viewport] of [[1, { width: 1000, height: 780 }], [1.5, { width: 667, height: 520 }]]) {
+    const end = Date.now() - 11 * 60e3;
+    const page = await newPage(browser, {
+      lastSeen: end,
+      settings: { entryBreath: 0, companion: 'glitch' },
+      control: { acc: 0, from: end - 5 * 3600e3, lastDay: dayKey(new Date(end)), paid: 0, best: 0 },
+      session: { start: end - 60e3, day: dayKey(new Date(end)), sec: 60, budget: 0, extensions: 0, unlimited: false, prompted: false, settled: false, videos: 1 },
+    }, { viewport, deviceScaleFactor: zoom });
+    await page.waitForTimeout(1500);
+    const u = await ui(page);
+    check(`record fêté et record rappelé (${zoom * 100} %)`,
+      /Glitch fait la fête : nouveau record, « Scroll \? Connais pas »/.test(u.card || '') &&
+      /Ton record reste : Scroll \? Connais pas\. Le compteur repart, c'est tout\./.test(u.card || ''), u);
+    const wide = await page.locator('pause-shorts').locator('.card').evaluate((c) => c.scrollWidth > c.clientWidth);
+    check(`reprise sans débordement (${zoom * 100} %)`, !wide, wide);
+    await shot(page, `12-record-${zoom * 100}`);
     await page.context().close();
   }
 
