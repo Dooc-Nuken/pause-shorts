@@ -591,6 +591,20 @@ async function shot(page, name) {
     check(`effacement confirmé, section ouverte, focus sur le bouton (${zoom * 100} %)`,
       after.open && after.said === '10 RP effacés, il te reste 60 BP à dépenser.' && after.focus === 'hold', after);
     await shot(page, `11-efface-${zoom * 100}`);
+    // Tout effacer, touche encore tenue après les 3 secondes : la confirmation reste visible.
+    await page.locator('pause-shorts').locator('.erase input').fill('20');
+    await hold.focus();
+    await page.keyboard.down('Enter');
+    await page.waitForTimeout(3300);
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await page.waitForTimeout(200);
+    const all = await page.locator('pause-shorts').evaluate((host) => {
+      const box = host.shadowRoot.querySelector('.erase');
+      return { open: box.open, said: box.querySelector('[role=status]').textContent };
+    });
+    check(`tout effacé, touche encore tenue : confirmation visible (${zoom * 100} %)`,
+      all.open && all.said === '20 RP effacés, il te reste 40 BP à dépenser.', all);
     await page.keyboard.press('Escape');
     const closed = await ui(page);
     check(`Échap ferme encore le panneau (${zoom * 100} %)`, closed.card === null, closed);

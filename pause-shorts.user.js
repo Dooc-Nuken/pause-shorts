@@ -1496,7 +1496,7 @@
     const max = Math.min(totals.rp, Math.floor(balance / rpRate));
     const done = erasedNote;
     erasedNote = '';
-    const status = h('p', { role: 'status' });
+    const status = h('p', { role: 'status', tabindex: -1 });
     const box = h('details', { class: 'erase', open: Boolean(done) },
       h('summary', {}, 'Effacer du rot'),
       h('p', {}, `BP gagnés : ${totals.bp} (ne baisse jamais) · solde à dépenser : ${balance} BP`),
@@ -1505,8 +1505,8 @@
       // Une fois la carte affichée : le texte est annoncé aux lecteurs d'écran, le focus revient.
       setTimeout(() => {
         status.textContent = done;
-        const target = box.querySelector('button.hold') || box.querySelector('summary');
-        if (target) target.focus();
+        // Plus rien à effacer : focus sur la phrase, car la touche encore tenue refermerait la section.
+        (box.querySelector('button.hold') || status).focus();
       }, 50);
     }
     if (max < 1) {
