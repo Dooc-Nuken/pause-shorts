@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.17.0
+// @version      0.18.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -438,6 +438,20 @@
     return time + 1 < prevTime && prevTime >= duration * 0.7;
   }
 
+  const MAX_STEP_MS = 5000; // entre deux battements : au-delà, c'est une veille ou un onglet gelé
+
+  /**
+   * Millisecondes à compter quand une vidéo joue à ce battement : le temps réellement écoulé depuis
+   * le précédent, moins ce qu'un autre onglet a déjà compté (deux fenêtres côte à côte ne comptent
+   * pas double). counted : fin du dernier temps compté, tous onglets confondus.
+   */
+  function watchedStep(prevTick, now, counted) {
+    const gap = now - prevTick;
+    const from = gap >= 0 && gap <= MAX_STEP_MS ? prevTick : now - 1000;
+    const taken = counted <= now + MAX_STEP_MS ? counted : 0; // plus loin : l'horloge a reculé
+    return Math.max(0, now - Math.max(from, taken || 0));
+  }
+
   /** Ajoute des secondes au jour donné. Retourne un nouvel objet days. */
   function addSeconds(days, key, platform, sec) {
     const out = Object.assign({}, days);
@@ -670,7 +684,7 @@
     return list.length ? `${list.join(',\n')} { display: none !important; }` : '';
   }
 
-  const Core = { DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, formatSpan, formatSpanLeft, emptyDay, addSeconds, addPoints, totalPoints, pointsHistory, frenchDay, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, POINT_LABELS, GRADES, newControl, pauseAt, controlTime, gradeCount, gradeOf, gradeView, controlAfterSession, payGrades, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, BADGES, badgeFacts, unlockBadges, badgeList, hourField, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
+  const Core = { watchedStep, MAX_STEP_MS, DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, formatSpan, formatSpanLeft, emptyDay, addSeconds, addPoints, totalPoints, pointsHistory, frenchDay, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, POINT_LABELS, GRADES, newControl, pauseAt, controlTime, gradeCount, gradeOf, gradeView, controlAfterSession, payGrades, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, BADGES, badgeFacts, unlockBadges, badgeList, hourField, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -711,6 +725,8 @@
 
   let pending = 0; // secondes pas encore écrites
   let pendingPlatform = null;
+  let pendingAt = 0; // dernier moment compté dans pending : il dit à quel jour elles vont
+  let lastTickAt = 0;
   let lastPlayAt = 0; // dernière seconde de vidéo courte vue dans cet onglet
 
   /* Petits événements internes : les fonctions suivantes s'y abonnent. */
@@ -881,15 +897,17 @@
   function flush() {
     // Un onglet resté en fond ne doit pas remettre une heure plus vieille que celle d'un autre onglet.
     if (lastPlayAt > store.get('lastSeen', 0)) store.set('lastSeen', lastPlayAt);
-    if (!pending) return;
+    const whole = Math.floor(pending + 1e-6); // le stockage reste en secondes entières, le reste attend
+    if (!whole) return;
     const sess = session();
-    if (sess.day && !sess.settled) updateSession({ sec: (sess.sec || 0) + pending });
-    const key = today();
-    const nextDays = addSeconds(days(), key, pendingPlatform, pending);
-    const field = hourField(new Date());
-    if (field) nextDays[key][field] = (nextDays[key][field] || 0) + pending;
+    if (sess.day && !sess.settled) updateSession({ sec: (sess.sec || 0) + whole });
+    const when = new Date(pendingAt);
+    const key = dayKey(when, settings().startHour);
+    const nextDays = addSeconds(days(), key, pendingPlatform, whole);
+    const field = hourField(when);
+    if (field) nextDays[key][field] = (nextDays[key][field] || 0) + whole;
     store.set('days', nextDays);
-    pending = 0;
+    pending -= whole;
   }
 
   /* ---------- Interface (Shadow DOM : le style du site ne la touche pas) ---------- */
@@ -1831,13 +1849,22 @@
     const visible = document.visibilityState === 'visible';
     // Pendant un blocage, la vidéo est arrêtée aussitôt : ni temps, ni ouverture, ni session.
     const v = platform && visible && !isBlocked() ? activeVideo() : null;
+    const now = Date.now();
+    const prevTick = lastTickAt;
+    lastTickAt = now;
+    // 4 h vient de passer : ce qui reste à écrire appartient à la veille.
+    if (pending && dayKey(new Date(pendingAt), settings().startHour) !== today()) flush();
     if (v) {
-      const now = Date.now();
       if (now - Math.max(lastPlayAt, store.get('lastSeen', 0)) > SESSION_GAP_MS) startSession(now);
       lastPlayAt = now;
       if (pendingPlatform && pendingPlatform !== platform) flush();
       pendingPlatform = platform;
-      pending += 1;
+      const step = watchedStep(prevTick, now, store.get('counted', 0));
+      if (step) {
+        store.set('counted', now);
+        pending += step / 1000;
+        pendingAt = now;
+      }
       watchVideo(platform, v);
     }
     if (ticks++ % 5 === 0) { // dès la première seconde, puis toutes les 5

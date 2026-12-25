@@ -17,6 +17,7 @@ Rien n'est envoyé nulle part : toutes les données restent dans le stockage de 
 ## Ce que fait le script
 
 - **Compteur** : badge discret avec le temps du jour, le numéro de la vidéo et le nombre d'ouvertures.
+  Le temps compté est celui d’une vidéo qui joue dans un onglet visible ; deux fenêtres côte à côte ne comptent pas double.
 - **Écran d'entrée** : quelques secondes de respiration, « Tu viens pour quoi ? », budget de session.
 - **Point d'arrêt** toutes les 20 min (réglable), toujours à la fin de la vidéo en cours : temps du jour, citation, question, alternatives. « J'arrête là » en premier, « Continuer » toujours là.
 - **Objectif dépassé** : avertissement factuel et message à lire, « Continuer » actif après quelques secondes.
