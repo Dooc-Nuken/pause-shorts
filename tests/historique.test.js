@@ -18,6 +18,7 @@ test('2 ans d’historique : jours, points, badges et grades sont relus sans cha
   tab.click('Badges');
   tab.click('Stats');
   w.counted();
+  assert.equal(w.get('rebuy'), undefined); // rien n'est dépensé sans un geste
 
   const days = w.get('days');
   delete days[TODAY];

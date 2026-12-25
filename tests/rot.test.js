@@ -79,3 +79,38 @@ test('RP : regarder au-delà de l’objectif est noté sur le jour, les anciens 
   assert.deepEqual(w.get('days')['2026-12-01'], old);
   assert.equal(w.get('rpGoal0'), 1);
 });
+
+const ledger = { '2026-12-20': { stop: 50 } };
+const rot = { '2026-12-20': 40, '2026-12-25': 10 };
+const erase = (patch) => C.eraseRot({ ledger, rot, rebuy: null, amount: 15, rate: 1, ...patch });
+
+test('effacer : le solde de BP et les RP baissent d’autant, le total gagné reste', () => {
+  const rebuy = erase({});
+  assert.deepEqual(rebuy, { spent: 15, erased: { '2026-12-25': 10, '2026-12-20': 5 } }); // les plus récents d'abord
+  assert.equal(C.bpBalance(ledger, rebuy), 35);
+  assert.equal(C.totalPoints(ledger), 50);
+  assert.deepEqual(C.intelRot(ledger, C.rotLeft(rot, rebuy.erased), '2026-12-25').all, { bp: 50, rp: 35 });
+  assert.deepEqual(erase({ rebuy, amount: 5 }), { spent: 20, erased: { '2026-12-25': 10, '2026-12-20': 10 } });
+});
+
+test('effacer : solde insuffisant, trop de RP ou quantité invalide, rien ne change', () => {
+  assert.equal(erase({ amount: 51 }), null); // plus que les RP
+  assert.equal(erase({ amount: 26, rate: 2 }), null); // 52 BP pour un solde de 50
+  assert.equal(erase({ rebuy: { spent: 40, erased: {} } }), null);
+  for (const amount of [0, -5, 2.5, NaN]) assert.equal(erase({ amount }), null, String(amount));
+  assert.equal(erase({ amount: 25, rate: 2 }).spent, 50);
+});
+
+test('effacer : tout ce qui est affiché peut l’être, et le taux reste borné', () => {
+  const part = { '2026-12-20': 0.6 };
+  assert.deepEqual(C.intelRot(ledger, C.rotLeft(part, erase({ rot: part, amount: 1 }).erased), '2026-12-25').all.rp, 0);
+  assert.equal(C.sanitizeSettings({ rpRate: 0 }).rpRate, 1);
+  assert.equal(C.sanitizeSettings({}).rpRate, 1);
+});
+
+test('effacer : les RotBadges comptent les heures regardées, pas les RP', () => {
+  const days = { '2026-12-20': { sec: 36000 } };
+  const facts = C.badgeFacts({ days, ledger, sess: {}, today: '2026-12-25', goalMin: 30 });
+  assert.equal(facts.totalSec, 36000);
+  assert.equal(facts.bp, 50);
+});
