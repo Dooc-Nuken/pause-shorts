@@ -588,6 +588,26 @@ async function shot(page, name) {
     await page.context().close();
   }
 
+  // 14. Record fêté et message de reprise à l'écran d'entrée, à 100 % et 150 %.
+  for (const [zoom, viewport] of [[1, { width: 1000, height: 780 }], [1.5, { width: 667, height: 520 }]]) {
+    const end = Date.now() - 11 * 60e3;
+    const page = await newPage(browser, {
+      lastSeen: end,
+      settings: { entryBreath: 0, companion: 'glitch' },
+      control: { acc: 0, from: end - 5 * 3600e3, lastDay: dayKey(new Date(end)), paid: 0, best: 0 },
+      session: { start: end - 60e3, day: dayKey(new Date(end)), sec: 60, budget: 0, extensions: 0, unlimited: false, prompted: false, settled: false, videos: 1 },
+    }, { viewport, deviceScaleFactor: zoom });
+    await page.waitForTimeout(1500);
+    const u = await ui(page);
+    check(`record fêté et record rappelé (${zoom * 100} %)`,
+      /Glitch fait la fête : nouveau record, « Scroll \? Connais pas »/.test(u.card || '') &&
+      /Ton record reste : Scroll \? Connais pas\. Le compteur repart, c'est tout\./.test(u.card || ''), u);
+    const wide = await page.locator('pause-shorts').locator('.card').evaluate((c) => c.scrollWidth > c.clientWidth);
+    check(`reprise sans débordement (${zoom * 100} %)`, !wide, wide);
+    await shot(page, `12-record-${zoom * 100}`);
+    await page.context().close();
+  }
+
   await browser.close();
   for (const r of results) console.log(r.join(''));
   const ko = results.filter((r) => r[0].startsWith('KO')).length;

@@ -28,6 +28,7 @@ Rien n'est envoyé nulle part : toutes les données restent dans le stockage de 
 - **BrainPoints** : total et historique des points, grade actuel, meilleur grade et temps jusqu'au prochain palier dans le panneau.
 - **RotPoints et barre intel / rot** : le temps regardé rapporté à une journée de 16 h (2 RP par minute au-delà de l'objectif ou du budget), et deux barres BP / RP (7 derniers jours, depuis l'installation).
 - **Effacer du rot** : dépenser des BP (1 pour 1 RP, réglable) par appui long. Le total de BP gagnés, les grades et les badges ne changent pas.
+- **Record de grade** : ton compagnon (Moni ou Glitch) fête un nouveau record ; après une session non contrôlée, un message neutre rappelle le record. Au prochain écran, jamais pendant une vidéo.
 - **Badges** : BrainBadges et RotBadges, avec les conditions à venir et les dates d'obtention.
 - **Masquer** l'onglet et les étagères Shorts (YouTube) et l'onglet Reels (Instagram), en option.
 

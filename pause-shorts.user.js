@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pause Shorts
 // @namespace    https://github.com/Dooc-Nuken/pause-shorts
-// @version      0.21.0
+// @version      0.22.0
 // @description  Rend visible le temps passé sur YouTube Shorts, Instagram Reels et TikTok. Propose des pauses, n'impose rien. Aucune donnée envoyée.
 // @author       dooc
 // @license      MIT
@@ -56,6 +56,7 @@
     ],
     startHour: 4, // la journée commence à 4 h : 1 h du matin compte pour la veille
     rpRate: 1, // BP dépensés pour effacer 1 RP
+    companion: 'moni', // 'moni' ou 'glitch'
   };
 
   /** Bornes des réglages numériques [min, max]. */
@@ -68,6 +69,9 @@
     startHour: [0, 12],
     rpRate: [1, 100],
   };
+
+  // En attendant les dessins (spec v2, section 4).
+  const COMPANIONS = { moni: { name: 'Moni', face: '🖥️' }, glitch: { name: 'Glitch', face: '👾' } };
 
   /** Réglages valides à partir de n'importe quoi : valeurs bornées, inconnues ignorées. */
   function sanitizeSettings(raw) {
@@ -95,6 +99,7 @@
         out[key] = list.length ? list : def.slice();
       }
     }
+    if (!Object.prototype.hasOwnProperty.call(COMPANIONS, out.companion)) out.companion = DEFAULT_SETTINGS.companion;
     return out;
   }
 
@@ -819,7 +824,7 @@
     return list.length ? `${list.join(',\n')} { display: none !important; }` : '';
   }
 
-  const Core = { rotLeft, bpBalance, eraseRot, countOver, rotOfDay, rotByDay, intelRot, shares, barText, expectsVideo, repairDays, watchedStep, MAX_STEP_MS, DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, formatSpan, formatSpanLeft, emptyDay, addSeconds, addPoints, totalPoints, pointsHistory, frenchDay, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, POINT_LABELS, GRADES, newControl, pauseAt, controlTime, gradeCount, gradeOf, gradeView, controlAfterSession, payGrades, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, BADGES, badgeFacts, unlockBadges, badgeList, hourField, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
+  const Core = { COMPANIONS, rotLeft, bpBalance, eraseRot, countOver, rotOfDay, rotByDay, intelRot, shares, barText, expectsVideo, repairDays, watchedStep, MAX_STEP_MS, DEFAULT_SETTINGS, BOUNDS, sanitizeSettings, shiftDay, stats, dayKey, platformOf, formatDuration, formatSpan, formatSpanLeft, emptyDay, addSeconds, addPoints, totalPoints, pointsHistory, frenchDay, sessionControlled, settleSession, dayBonus, evaluateDays, POINTS, POINT_LABELS, GRADES, newControl, pauseAt, controlTime, gradeCount, gradeOf, gradeView, controlAfterSession, payGrades, SPONTANEOUS_MAX, BUDGET_GRACE_SEC, MIN_SESSION_SEC, BADGES, badgeFacts, unlockBadges, badgeList, hourField, bump, ordinal, SESSION_GAP_MS, isLoop, QUOTES, QUESTIONS, ACCENTS, hash, pick, pickMany, nextBreakAt, fillMessage, grayLevel, blockEnd, blockRemaining, formatClock, HIDE_CSS, hideCss };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = Core;
@@ -975,7 +980,10 @@
     const r = settleSession({ sess, ledger: store.get('bp', {}), days: days(), endDay, goalMin: s.dailyGoal });
     if (r.controlled !== null) {
       // Les paliers atteints avant la session restent gagnés, même si elle remet le compteur à zéro.
-      const paid = payGrades(control(), r.ledger, { now: sess.start, today: sess.day, startHour: s.startHour });
+      const before = control();
+      const paid = payGrades(before, r.ledger, { now: sess.start, today: sess.day, startHour: s.startHour });
+      noteRecord(before, paid.control);
+      if (!r.controlled && paid.control.best) store.set('resume', paid.control.best);
       store.set('control', controlAfterSession(
         paid.control, { controlled: r.controlled, start: sess.start, end: seen, endDay }, s.startHour));
       store.set('bp', paid.ledger);
@@ -1015,6 +1023,25 @@
     return c;
   }
 
+  /** Nouveau meilleur grade : à fêter au prochain écran. Un grade déjà atteint ne l'est pas. */
+  function noteRecord(before, after) {
+    if (after.best > before.best) store.set('record', after.best);
+  }
+
+  /** Fête d'un record et message de reprise, montrés une seule fois, jamais pendant une vidéo. */
+  function takeGradeNews() {
+    const record = gradeOf(store.get('record', 0));
+    const resume = gradeOf(store.get('resume', 0));
+    if (!record && !resume) return null;
+    if (record) store.set('record', 0);
+    if (resume) store.set('resume', 0);
+    const { name, face } = COMPANIONS[settings().companion];
+    return h('div', { class: 'over', role: 'status' },
+      record ? h('p', {}, h('span', { class: 'party', 'aria-hidden': 'true' }, face),
+        `${name} fait la fête : nouveau record, « ${record.name} » ! 🎉`) : null,
+      resume ? h('p', {}, `Ton record reste : ${resume.name}. Le compteur repart, c'est tout.`) : null);
+  }
+
   /** Paliers franchis. Pendant une session, on attend de savoir si elle est contrôlée. */
   function checkGrades() {
     const c = control();
@@ -1022,6 +1049,7 @@
     if (sess.start && !sess.settled) return;
     const r = payGrades(c, store.get('bp', {}), { now: Date.now(), today: today(), startHour: settings().startHour });
     if (r.control === c) return;
+    noteRecord(c, r.control);
     store.set('control', r.control);
     store.set('bp', r.ledger);
   }
@@ -1167,7 +1195,7 @@
     label.field { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0; font-size: 14px; }
     label.field.col { flex-direction: column; align-items: stretch; }
     input[type=number] { width: 80px; }
-    input, textarea {
+    input, textarea, select {
       font: inherit; font-size: 14px; background: #0f1115; color: #e8e8e8;
       border: 1px solid rgba(255,255,255,.2); border-radius: 7px; padding: 6px 8px;
     }
@@ -1187,6 +1215,9 @@
     .rot { background: repeating-linear-gradient(45deg, #ff9f43 0 5px, #8a4b08 5px 8px); }
     .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; }
     .legend i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; margin-right: 6px; vertical-align: -2px; }
+    .party { display: inline-block; font-size: 26px; margin-right: 8px; vertical-align: -4px; animation: ps-party .6s ease-in-out 4; }
+    @keyframes ps-party { 0%, 100% { transform: none; } 50% { transform: translateY(-6px) rotate(8deg); } }
+    @media (prefers-reduced-motion: reduce) { .party { animation: none; } }
     .erase { margin: 10px 0; }
     .erase summary { cursor: pointer; }
     .over { background: #1f2430; border: 1px solid rgba(255,255,255,.12); border-radius: 10px; padding: 10px 14px; margin: 12px 0; }
@@ -1304,6 +1335,7 @@
     ['hideEntrances', 'Masquer onglets et étagères Shorts / Reels'],
     ['h', 'Divers'],
     ['startHour', 'Ma journée commence à (heure)'],
+    ['companion', 'Mon compagnon (fête les records)', 'companion'],
     ['rpRate', 'Effacer du rot : BP pour 1 RP'],
   ];
 
@@ -1326,7 +1358,10 @@
       }
       const def = DEFAULT_SETTINGS[key];
       let input;
-      if (typeof def === 'boolean') {
+      if (kind === 'companion') {
+        input = h('select', {}, Object.entries(COMPANIONS).map(([value, c]) =>
+          h('option', { value, selected: value === s[key] }, `${c.face} ${c.name}`)));
+      } else if (typeof def === 'boolean') {
         input = h('input', { type: 'checkbox', checked: s[key] });
       } else if (typeof def === 'number') {
         const [min, max] = BOUNDS[key];
@@ -1537,6 +1572,7 @@
     const id = tabId || TABS[0][0];
     const tab = TABS.find((t) => t[0] === id) || TABS[0];
     const card = h('div', { class: 'card' },
+      takeGradeNews(),
       takeBadgeAnnouncement(),
       h('div', { class: 'head' },
         h('h2', {}, 'Pause Shorts'),
@@ -1636,6 +1672,7 @@
     const ctx = { s, d, count: b.count, accent, continueBtn, finish };
 
     const card = h('div', { class: 'card', style: `--accent:${accent}` },
+      takeGradeNews(),
       badgeAnnouncement,
       h('h2', {}, "Point d'arrêt"),
       h('p', {}, h('strong', {}, formatDuration(d.sec)), ` de vidéos courtes aujourd'hui · ${d.videos} vidéos`),
@@ -2010,6 +2047,7 @@
       go.classList.remove('hidden');
     };
     showLayer(h('div', { class: 'card', style: `--accent:${pick(ACCENTS, today(), todayData().opens)}` },
+      takeGradeNews(),
       h('h2', {}, 'Un instant avant de commencer'),
       breath,
       questions,
