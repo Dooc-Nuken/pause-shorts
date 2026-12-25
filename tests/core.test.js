@@ -546,3 +546,13 @@ test('settleSession : longest et fullBudgets', () => {
   assert.equal(next.days['2026-12-12'].longest, 500);
   assert.equal(next.days['2026-12-12'].fullBudgets || 0, 0);
 });
+
+test('watchedStep : temps réel écoulé, jamais deux fois, jamais la veille du PC', () => {
+  const now = 1_000_000;
+  assert.equal(C.watchedStep(now - 1300, now, 0), 1300);
+  assert.equal(C.watchedStep(0, now, 0), 1000); // premier battement
+  assert.equal(C.watchedStep(now - 8 * 3600e3, now, 0), 1000); // réveil
+  assert.equal(C.watchedStep(now - 1000, now, now - 300), 300); // un autre onglet a compté le reste
+  assert.equal(C.watchedStep(now - 1000, now, now), 0);
+  assert.equal(C.watchedStep(now - 1000, now, now + 3600e3), 1000); // horloge reculée
+});

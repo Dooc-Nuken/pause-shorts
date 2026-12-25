@@ -286,6 +286,8 @@ async function shot(page, name) {
     const page = await newPage(browser, {
       lastSeen: recent,
       settings: { entryScreen: false },
+      // Badges d'horaire déjà gagnés : sinon le test dépend de l'heure à laquelle il tourne.
+      badges: { night: '2026-01-01', morning: '2026-01-01' },
       days: { [today]: { sec: 3599, byPlatform: { youtube: 3599 }, videos: 1 } },
       break: { day: today, nextAt: 1, count: 0 },
     });
