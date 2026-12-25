@@ -36,8 +36,8 @@ function check(name, ok, detail) {
   results.push([ok ? 'OK ' : 'KO ', name, ok ? '' : ` → ${JSON.stringify(detail)}`]);
 }
 
-async function newPage(browser, seed) {
-  const ctx = await browser.newContext({ viewport: { width: 1000, height: 780 } });
+async function newPage(browser, seed, screen) {
+  const ctx = await browser.newContext(screen || { viewport: { width: 1000, height: 780 } });
   await ctx.route('https://www.youtube.com/shorts/**', (r) => r.fulfill({ contentType: 'text/html', body: FAKE }));
   await ctx.addInitScript({
     content: `
@@ -521,6 +521,30 @@ async function shot(page, name) {
     check('session non contrôlée remet le grade actuel à zéro et conserve le meilleur grade', /Pas encore de grade/.test(u.card || '') && /Meilleur grade : Lune de miel avec le réel/.test(u.card || ''), { u, stored });
     check('remise à zéro sans modifier le total de BP', stored.bp[today]?.grade === 20 && stored.bp[today]?.stop === 3 && stored.control.paid === 0, stored);
     check('session finie sans valeurs parasites', !/null|undefined|NaN/.test(u.card || ''), u);
+    await page.context().close();
+  }
+
+  // 12. Barre intel / rot, à 100 % et à 150 % de zoom (fenêtre plus petite, pixels plus gros).
+  for (const [zoom, viewport] of [[1, { width: 1000, height: 780 }], [1.5, { width: 667, height: 520 }]]) {
+    const yesterday = dayKey(new Date(Date.now() - 86400e3));
+    const page = await newPage(browser, {
+      lastSeen: recent,
+      settings: { entryScreen: false, dailyGoal: 30 },
+      bp: { [yesterday]: { stop: 70 } },
+      days: { [yesterday]: { sec: 2670, goal: 30, videos: 1 } },
+      bpDay: yesterday,
+    }, { viewport, deviceScaleFactor: zoom });
+    await page.waitForTimeout(1200);
+    await page.locator('pause-shorts').locator('.badge').click();
+    await clickText(page, 'Points');
+    const u = await ui(page);
+    check(`barre intel / rot à ${zoom * 100} %`, /70 BP · 30 RP/.test(u.card || '') && /Cette semaine : 70 % intel, 30 % rot\./.test(u.card || ''), u);
+    const fit = await page.locator('pause-shorts').locator('.card').evaluate((card) => ({
+      wide: card.scrollWidth > card.clientWidth,
+      bars: [...card.querySelectorAll('.bar')].map((b) => [...b.children].map((c) => Math.round((100 * c.offsetWidth) / b.offsetWidth))),
+    }));
+    check(`carte sans débordement à ${zoom * 100} %`, !fit.wide && fit.bars.length === 2 && Math.abs(fit.bars[0][0] - 70) <= 1, fit);
+    await shot(page, `10-barre-${zoom * 100}`);
     await page.context().close();
   }
 

@@ -1,0 +1,81 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const C = require('../pause-shorts.user.js');
+const { world } = require('./faux-navigateur.js');
+
+const YT = 'https://www.youtube.com/shorts/abc';
+const rp = (sec, goal) => C.rotOfDay({ sec }, goal);
+
+test('RP : part de la journée de 16 h, dans l’objectif', () => {
+  assert.equal(Math.round(rp(1800, 30)), 1);
+  assert.equal(rp(7200, 120), 15);
+  assert.equal(rp(8 * 3600, 480), 240);
+  assert.equal(rp(16 * 3600, 960), 960);
+});
+
+test('RP : 2 par minute au-delà de l’objectif', () => {
+  assert.equal(rp(2400, 30), 30 * 30 / 960 + 20);
+});
+
+test('RP : une minute au-delà du budget et de l’objectif n’est comptée qu’une fois', () => {
+  const sess = (patch) => ({ day: 'd', sec: 0, budget: 5, extensions: 0, settled: false, ...patch });
+  const day = (sec) => ({ sec, rpGoal: 30, over: 0 });
+  const over = (d, added, goal, s) => (C.countOver(d, added, goal, s), d.over);
+  assert.equal(over(day(100), 5, 30, sess({ sec: 95 })), 0);
+  assert.equal(over(day(303), 5, 30, sess({ sec: 298 })), 3); // à cheval sur la fin du budget
+  assert.equal(over(day(2000), 5, 30, sess({ sec: 1995 })), 5); // les deux : 5 s, pas 10
+  assert.equal(over(day(600), 5, 30, sess({ sec: 595, extensions: 1 })), 0); // « Encore 5 min » fait partie de l'annonce
+  assert.equal(over(day(900), 5, 30, sess({ sec: 895, extensions: 2 })), 5);
+  assert.equal(over(day(900), 5, 30, sess({ sec: 895, budget: 0 })), 0); // sans budget : l'objectif seul
+  assert.equal(over(day(900), 5, 30, sess({ sec: 895, settled: true })), 0);
+});
+
+test('RP : un jour entamé avant la mise à jour garde son dépassement d’objectif', () => {
+  const day = { sec: 2405 };
+  C.countOver(day, 5, 30, null);
+  assert.deepEqual(day, { sec: 2405, over: 605, rpGoal: 30 });
+});
+
+test('barre : semaine de 7 jours et depuis l’installation, BP ÷ (BP + RP)', () => {
+  const both = C.intelRot(
+    { '2026-12-01': { stop: 100 }, '2026-12-19': { stop: 30 }, '2026-12-25': { stop: 40 } },
+    { '2026-12-01': 100, '2026-12-18': 50, '2026-12-19': 10, '2026-12-25': 20 },
+    '2026-12-25');
+  assert.deepEqual(both, { week: { bp: 70, rp: 30 }, all: { bp: 170, rp: 180 } });
+  assert.deepEqual(C.shares(both.week), { intel: 70, rot: 30 });
+  assert.equal(C.barText('Cette semaine', C.shares(both.week)), 'Cette semaine : 70 % intel, 30 % rot.');
+  assert.equal(C.shares({ bp: 0, rp: 0 }), null);
+});
+
+test('panneau : les deux barres, avec la phrase exacte', () => {
+  const w = world(new Date(2026, 11, 25, 12), {
+    settings: { entryScreen: false, dailyGoal: 30 },
+    bp: { '2026-12-01': { stop: 100 }, '2026-12-24': { stop: 70 } },
+    // 15 min au-delà de l'objectif : 30 RP, plus ~1 RP pour les 30 premières
+    days: { '2026-12-24': { sec: 1800 + 870, goal: 30 } },
+    bpDay: '2026-12-24',
+  });
+  const tab = w.open(YT);
+  tab.videos = [];
+  w.run(2);
+  tab.menu();
+  tab.click('Points');
+  assert.match(tab.card(), /170 BP · 30 RP/);
+  assert.match(tab.card(), /Cette semaine : 70 % intel, 30 % rot\./);
+  assert.match(tab.card(), /Depuis l'installation : 85 % intel, 15 % rot\./);
+});
+
+test('RP : regarder au-delà de l’objectif est noté sur le jour, les anciens jours ne bougent pas', () => {
+  const old = { sec: 900, videos: 9 };
+  const w = world(new Date(2026, 11, 25, 12), {
+    settings: { entryScreen: false, dailyGoal: 1 }, days: { '2026-12-01': old },
+  });
+  w.open(YT);
+  w.run(120);
+  w.counted();
+  const day = w.get('days')['2026-12-25'];
+  assert.equal(day.rpGoal, 1);
+  assert.equal(day.over, day.sec - 60);
+  assert.deepEqual(w.get('days')['2026-12-01'], old);
+  assert.equal(w.get('rpGoal0'), 1);
+});
